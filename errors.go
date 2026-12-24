@@ -26,6 +26,19 @@ const (
 // Error returns the code itself.
 func (c ErrorCode) Error() string { return string(c) }
 
+// Is makes the codes of other protocols match the /v1 codes that mean the same: their rate limits
+// are [ErrRateLimited], and their server failures [ErrInternal].
+func (c ErrorCode) Is(target error) bool {
+	switch c {
+	case ErrTemporarilyUnavailable, ErrLastfmRateLimited:
+		return target == ErrRateLimited
+	case ErrServerError, ErrLastfmTryAgain:
+		return target == ErrInternal
+	default:
+		return false
+	}
+}
+
 // Error is a response other than a success.
 type Error struct {
 	// StatusCode is the HTTP status.
@@ -76,6 +89,8 @@ func parseError(body []byte) (ErrorCode, string) {
 	var payload struct {
 		Error       json.RawMessage `json:"error"`
 		Description string          `json:"error_description"`
+		Message     string          `json:"message"`
+		Status      int             `json:"code"`
 	}
 	if json.Unmarshal(body, &payload) != nil {
 		return "", ""
@@ -88,12 +103,21 @@ func parseError(body []byte) (ErrorCode, string) {
 	if json.Unmarshal(payload.Error, &native) == nil {
 		return native.Code, native.Message
 	}
-	// OAuth: {"error": "invalid_grant", "error_description": "..."}
-	var code ErrorCode
-	if json.Unmarshal(payload.Error, &code) == nil {
-		return code, payload.Description
+	// Last.fm: {"error": 9, "message": "..."}
+	var number int
+	if json.Unmarshal(payload.Error, &number) == nil {
+		return ErrorCode("lastfm_" + strconv.Itoa(number)), payload.Message
 	}
-	return "", ""
+	var text string
+	if json.Unmarshal(payload.Error, &text) != nil {
+		return "", ""
+	}
+	// ListenBrainz: {"code": 401, "error": "..."}, where the code is the status.
+	if payload.Status != 0 {
+		return "", text
+	}
+	// OAuth: {"error": "invalid_grant", "error_description": "..."}
+	return ErrorCode(text), payload.Description
 }
 
 func statusCode(status int) ErrorCode {

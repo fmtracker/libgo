@@ -117,7 +117,7 @@ func (c *Client) exec(ctx context.Context, method, path string, in any) error {
 	return err
 }
 
-// call makes a request and decodes the JSON response. A nil in sends no body.
+// call makes a request and decodes the JSON response.
 func call[T any](ctx context.Context, c *Client, method, path string, query url.Values, in any) (*T, error) {
 	_, body, err := c.send(ctx, method, path, query, in)
 	if err != nil {
@@ -143,8 +143,13 @@ func list[T any](ctx context.Context, c *Client, path string, query url.Values) 
 	return *items, nil
 }
 
-// send makes a request with a JSON body and Bearer authentication.
+// send makes a request with a JSON body, unless in is nil, and Bearer authentication.
 func (c *Client) send(ctx context.Context, method, path string, query url.Values, in any) (http.Header, []byte, error) {
+	return c.sendAs(ctx, "Bearer", method, path, query, in)
+}
+
+// sendAs is send with another authentication scheme.
+func (c *Client) sendAs(ctx context.Context, scheme, method, path string, query url.Values, in any) (http.Header, []byte, error) {
 	var body io.Reader
 	if in != nil {
 		data, err := json.Marshal(in)
@@ -161,7 +166,7 @@ func (c *Client) send(ctx context.Context, method, path string, query url.Values
 		req.Header.Set("Content-Type", "application/json")
 	}
 	if c.token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.token)
+		req.Header.Set("Authorization", scheme+" "+c.token)
 	}
 	if c.apiKey != "" {
 		req.Header.Set("X-Api-Key", c.apiKey)
