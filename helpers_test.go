@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 
 	fmtracker "github.com/fmtracker/libgo"
@@ -57,5 +58,16 @@ func (r *request) check(t *testing.T, method, uri, body string) {
 	}
 	if r.Body != body {
 		t.Errorf("sent body %s, want %s", r.Body, body)
+	}
+}
+
+// equal fails the test unless err is nil and got is want.
+func equal(t *testing.T, got, want any, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
 	}
 }

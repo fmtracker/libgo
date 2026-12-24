@@ -116,6 +116,19 @@ func (c *Client) exec(ctx context.Context, method, path string, in any) error {
 	return err
 }
 
+// call makes a request and decodes the JSON response. A nil in sends no body.
+func call[T any](ctx context.Context, c *Client, method, path string, query url.Values, in any) (*T, error) {
+	body, err := c.send(ctx, method, path, query, in)
+	if err != nil {
+		return nil, err
+	}
+	out := new(T)
+	if err := json.Unmarshal(body, out); err != nil {
+		return nil, fmt.Errorf("fmtracker: decode response: %w", err)
+	}
+	return out, nil
+}
+
 // send makes a request with a JSON body and Bearer authentication.
 func (c *Client) send(ctx context.Context, method, path string, query url.Values, in any) ([]byte, error) {
 	var body io.Reader
