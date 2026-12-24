@@ -40,6 +40,57 @@ jobs:
           cache-dependency-path: internal/contract/go.sum
       - run: go test -race ./...
 
+  integration:
+    runs-on: ubuntu-latest
+    env:
+      # Update internal/contract/openapi.yaml with it.
+      FEMME_COMMIT: 559b217dda0f11ae09b67f8f2884ce48b91fb63b
+      ZIG_VERSION: 0.17.1
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: femme
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U femme" --health-interval 2s --health-timeout 5s --health-retries 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache: false
+      - uses: actions/cache@v6
+        id: femme
+        with:
+          path: femme/zig-out/bin/femme
+          key: femme-${{ env.FEMME_COMMIT }}-zig-${{ env.ZIG_VERSION }}-${{ runner.os }}
+      - if: steps.femme.outputs.cache-hit != 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: fmtracker/femme
+          ref: ${{ env.FEMME_COMMIT }}
+          path: femme
+      - if: steps.femme.outputs.cache-hit != 'true'
+        uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
+      - if: steps.femme.outputs.cache-hit != 'true'
+        working-directory: femme
+        # The baseline CPU, since another runner may use the cached binary.
+        run: zig build -Doptimize=ReleaseSafe -Dcpu=baseline
+      - name: Test against femme
+        env:
+          DATABASE_URL: postgresql://femme@127.0.0.1:5432/femme
+          FEMME_TRUST_PROXY: "1"
+          FEMME_WEB_URL: https://web.example.com
+          FEMME_URL: http://127.0.0.1:5882
+        run: |
+          femme/zig-out/bin/femme migrate
+          femme/zig-out/bin/femme serve &
+          curl --retry 30 --retry-delay 1 --retry-connrefused --fail --silent --show-error "$FEMME_URL/healthz"
+          go test -race -tags integration .
+
   lint:
     runs-on: ubuntu-latest
     strategy:
