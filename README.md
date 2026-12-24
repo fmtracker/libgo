@@ -21,6 +21,41 @@ client, err := fmtracker.NewClient("https://fm.example.com", fmtracker.WithToken
 - Without `WithHTTPClient`, requests time out after 30 seconds.
 - The client never retries, and treats redirects as errors.
 
+## Usage
+
+Submit a play:
+
+```go
+result, err := client.SubmitScrobbles(ctx, fmtracker.Submission{
+	Artist:     "Portishead",
+	Title:      "Roads",
+	ListenedAt: fmtracker.Timestamp{Time: started},
+})
+```
+
+Go through a user's history, which is fetched page by page as needed:
+
+```go
+for scrobble, err := range client.Scrobbles(ctx, "alice", fmtracker.HistoryOptions{}) {
+	if err != nil {
+		return err
+	}
+	fmt.Println(scrobble.Artist.Name, scrobble.Track.Title)
+}
+```
+
+Sign users in to your app, on a device without a browser:
+
+```go
+oauth := client.OAuth(clientID)
+device, err := oauth.StartDevice(ctx, fmtracker.ScopeScrobble)
+// show device.VerificationURI and device.UserCode
+token, err := oauth.WaitDevice(ctx, device)
+```
+
+or through the browser, with `NewAuthCodeFlow`, `AuthCodeURL` and `Exchange`. See the
+[examples](example_test.go).
+
 ## Errors
 
 Every failed response is an `*fmtracker.Error` with the status, the server's code and message, and

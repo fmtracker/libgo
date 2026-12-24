@@ -60,16 +60,7 @@ func (e *Error) Unwrap() error {
 
 func newError(res *http.Response, body []byte) *Error {
 	e := &Error{StatusCode: res.StatusCode, RetryAfter: retryAfter(res.Header.Get("Retry-After"))}
-	var payload struct {
-		Error struct {
-			Code    ErrorCode `json:"code"`
-			Message string    `json:"message"`
-		} `json:"error"`
-	}
-	// A body in another shape is not the server's, and leaves the status to speak for itself.
-	if json.Unmarshal(body, &payload) == nil {
-		e.Code, e.Message = payload.Error.Code, payload.Error.Message
-	}
+	e.Code, e.Message = parseError(body)
 	if e.Code == "" {
 		e.Code = statusCode(res.StatusCode)
 	}
@@ -77,6 +68,32 @@ func newError(res *http.Response, body []byte) *Error {
 		e.Message = "redirected to " + location
 	}
 	return e
+}
+
+// parseError reads the error shape of any of the server's protocols. A body in another shape is not
+// the server's, and leaves the status to speak for itself.
+func parseError(body []byte) (ErrorCode, string) {
+	var payload struct {
+		Error       json.RawMessage `json:"error"`
+		Description string          `json:"error_description"`
+	}
+	if json.Unmarshal(body, &payload) != nil {
+		return "", ""
+	}
+	// /v1: {"error": {"code": "not_found", "message": "..."}}
+	var native struct {
+		Code    ErrorCode `json:"code"`
+		Message string    `json:"message"`
+	}
+	if json.Unmarshal(payload.Error, &native) == nil {
+		return native.Code, native.Message
+	}
+	// OAuth: {"error": "invalid_grant", "error_description": "..."}
+	var code ErrorCode
+	if json.Unmarshal(payload.Error, &code) == nil {
+		return code, payload.Description
+	}
+	return "", ""
 }
 
 func statusCode(status int) ErrorCode {
