@@ -1,0 +1,171 @@
+package fmtracker
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+const (
+	defaultTimeout   = 30 * time.Second
+	defaultUserAgent = "fmtracker-libgo"
+
+	// maxErrorBody bounds how much of a failed response is read; it may come from a proxy.
+	maxErrorBody = 64 << 10
+)
+
+// Client calls the API of one server. Create it with [NewClient]. It is safe for concurrent use.
+type Client struct {
+	baseURL    string
+	httpClient *http.Client
+	token      string
+	apiKey     string
+	userAgent  string
+}
+
+// Option configures a [Client].
+type Option func(*Client)
+
+// WithToken authenticates requests with a session, player or app token.
+//
+// The server treats a token it does not know, such as an expired one, as none. Reads of public data
+// then still work, and the user's own private profile is [ErrNotFound]. Use [Client.Me] to find out
+// whether a session or app token is still good.
+func WithToken(token string) Option {
+	return func(c *Client) { c.token = token }
+}
+
+// WithAPIKey identifies the program by its app's client ID, which raises the rate limit of reads
+// made without a token. The server refuses such reads when it does not know the key.
+func WithAPIKey(clientID string) Option {
+	return func(c *Client) { c.apiKey = clientID }
+}
+
+// WithHTTPClient sends requests through httpClient instead of one with a 30 second timeout.
+// Nil keeps the default. Redirects are errors, unless httpClient has a CheckRedirect of its own:
+// following one can turn a write into a read that succeeds.
+func WithHTTPClient(httpClient *http.Client) Option {
+	return func(c *Client) {
+		if httpClient != nil {
+			c.httpClient = httpClient
+		}
+	}
+}
+
+// WithUserAgent replaces the User-Agent header.
+func WithUserAgent(userAgent string) Option {
+	return func(c *Client) { c.userAgent = userAgent }
+}
+
+// NewClient returns a client for the server at baseURL, such as "https://fm.example.com". The URL
+// may have a path when the server is mounted under one.
+func NewClient(baseURL string, opts ...Option) (*Client, error) {
+	u, err := url.Parse(baseURL)
+	if err != nil {
+		return nil, fmt.Errorf("fmtracker: base URL: %w", err)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" || u.Host == "" {
+		return nil, fmt.Errorf("fmtracker: base URL %q is not an absolute http or https URL", baseURL)
+	}
+	if u.RawQuery != "" || u.Fragment != "" {
+		return nil, fmt.Errorf("fmtracker: base URL %q has a query or fragment", baseURL)
+	}
+	c := &Client{
+		baseURL:    strings.TrimRight(u.String(), "/"),
+		httpClient: &http.Client{Timeout: defaultTimeout},
+		userAgent:  defaultUserAgent,
+	}
+	for _, opt := range opts {
+		opt(c)
+	}
+	if c.httpClient.CheckRedirect == nil {
+		httpClient := *c.httpClient // the caller's stays as it is
+		httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		c.httpClient = &httpClient
+	}
+	return c, nil
+}
+
+// WithToken returns a copy of the client that authenticates with token, or with nothing when it is
+// empty. The copy shares the original's connections, so making one per call is cheap.
+func (c *Client) WithToken(token string) *Client {
+	clone := *c
+	clone.token = token
+	return &clone
+}
+
+// Health reports whether the server and its database answer.
+func (c *Client) Health(ctx context.Context) error {
+	return c.exec(ctx, http.MethodGet, "/healthz", nil)
+}
+
+// OpenAPISpec returns the server's OpenAPI document, in YAML.
+func (c *Client) OpenAPISpec(ctx context.Context) ([]byte, error) {
+	return c.send(ctx, http.MethodGet, "/openapi.yaml", nil, nil)
+}
+
+// exec makes a request whose response has nothing to return.
+func (c *Client) exec(ctx context.Context, method, path string, in any) error {
+	_, err := c.send(ctx, method, path, nil, in)
+	return err
+}
+
+// send makes a request with a JSON body and Bearer authentication.
+func (c *Client) send(ctx context.Context, method, path string, query url.Values, in any) ([]byte, error) {
+	var body io.Reader
+	if in != nil {
+		data, err := json.Marshal(in)
+		if err != nil {
+			return nil, fmt.Errorf("fmtracker: encode request: %w", err)
+		}
+		body = bytes.NewReader(data)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.url(path, query), body)
+	if err != nil {
+		return nil, fmt.Errorf("fmtracker: %w", err)
+	}
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	if c.apiKey != "" {
+		req.Header.Set("X-Api-Key", c.apiKey)
+	}
+	return c.do(req)
+}
+
+// url joins an escaped path to the base URL.
+func (c *Client) url(path string, query url.Values) string {
+	if len(query) == 0 {
+		return c.baseURL + path
+	}
+	return c.baseURL + path + "?" + query.Encode()
+}
+
+// do makes the request and returns the body of a successful response.
+func (c *Client) do(req *http.Request) ([]byte, error) {
+	req.Header.Set("User-Agent", c.userAgent)
+	res, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("fmtracker: %w", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode/100 != 2 {
+		// Whatever part of the body arrives only adds detail to the status.
+		body, _ := io.ReadAll(io.LimitReader(res.Body, maxErrorBody))
+		return nil, newError(res, body)
+	}
+	body, err := io.ReadAll(res.Body)
+	if err != nil {
+		return nil, fmt.Errorf("fmtracker: read response: %w", err)
+	}
+	return body, nil
+}
