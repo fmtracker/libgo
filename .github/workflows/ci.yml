@@ -36,6 +36,6 @@ jobs:
           go-version: stable
           cache: false
       - run: go mod tidy -diff
-      - uses: golangci/golangci-lint-action@v10
+      - uses: golangci/golangci-lint-action@v10.0.0
         with:
           version: v2.16.0
