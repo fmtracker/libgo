@@ -107,18 +107,19 @@ func (c *Client) Health(ctx context.Context) error {
 
 // OpenAPISpec returns the server's OpenAPI document, in YAML.
 func (c *Client) OpenAPISpec(ctx context.Context) ([]byte, error) {
-	return c.send(ctx, http.MethodGet, "/openapi.yaml", nil, nil)
+	_, body, err := c.send(ctx, http.MethodGet, "/openapi.yaml", nil, nil)
+	return body, err
 }
 
 // exec makes a request whose response has nothing to return.
 func (c *Client) exec(ctx context.Context, method, path string, in any) error {
-	_, err := c.send(ctx, method, path, nil, in)
+	_, _, err := c.send(ctx, method, path, nil, in)
 	return err
 }
 
 // call makes a request and decodes the JSON response. A nil in sends no body.
 func call[T any](ctx context.Context, c *Client, method, path string, query url.Values, in any) (*T, error) {
-	body, err := c.send(ctx, method, path, query, in)
+	_, body, err := c.send(ctx, method, path, query, in)
 	if err != nil {
 		return nil, err
 	}
@@ -129,19 +130,28 @@ func call[T any](ctx context.Context, c *Client, method, path string, query url.
 	return out, nil
 }
 
+// list makes a GET request whose JSON response is an array.
+func list[T any](ctx context.Context, c *Client, path string, query url.Values) ([]T, error) {
+	items, err := call[[]T](ctx, c, http.MethodGet, path, query, nil)
+	if err != nil {
+		return nil, err
+	}
+	return *items, nil
+}
+
 // send makes a request with a JSON body and Bearer authentication.
-func (c *Client) send(ctx context.Context, method, path string, query url.Values, in any) ([]byte, error) {
+func (c *Client) send(ctx context.Context, method, path string, query url.Values, in any) (http.Header, []byte, error) {
 	var body io.Reader
 	if in != nil {
 		data, err := json.Marshal(in)
 		if err != nil {
-			return nil, fmt.Errorf("fmtracker: encode request: %w", err)
+			return nil, nil, fmt.Errorf("fmtracker: encode request: %w", err)
 		}
 		body = bytes.NewReader(data)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.url(path, query), body)
 	if err != nil {
-		return nil, fmt.Errorf("fmtracker: %w", err)
+		return nil, nil, fmt.Errorf("fmtracker: %w", err)
 	}
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -163,22 +173,22 @@ func (c *Client) url(path string, query url.Values) string {
 	return c.baseURL + path + "?" + query.Encode()
 }
 
-// do makes the request and returns the body of a successful response.
-func (c *Client) do(req *http.Request) ([]byte, error) {
+// do makes the request and returns the headers and body of a successful response.
+func (c *Client) do(req *http.Request) (http.Header, []byte, error) {
 	req.Header.Set("User-Agent", c.userAgent)
 	res, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("fmtracker: %w", err)
+		return nil, nil, fmt.Errorf("fmtracker: %w", err)
 	}
 	defer res.Body.Close()
 	if res.StatusCode/100 != 2 {
 		// Whatever part of the body arrives only adds detail to the status.
 		body, _ := io.ReadAll(io.LimitReader(res.Body, maxErrorBody))
-		return nil, newError(res, body)
+		return nil, nil, newError(res, body)
 	}
 	body, err := io.ReadAll(res.Body)
 	if err != nil {
-		return nil, fmt.Errorf("fmtracker: read response: %w", err)
+		return nil, nil, fmt.Errorf("fmtracker: read response: %w", err)
 	}
-	return body, nil
+	return res.Header, body, nil
 }

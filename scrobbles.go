@@ -114,7 +114,7 @@ func (c *Client) SubmitScrobbles(ctx context.Context, plays ...Submission) (*Bat
 
 // DeleteScrobble deletes one of the user's own plays. It needs a session token.
 func (c *Client) DeleteScrobble(ctx context.Context, id int64) error {
-	return c.exec(ctx, http.MethodDelete, "/v1/scrobbles/"+strconv.FormatInt(id, 10), nil)
+	return c.exec(ctx, http.MethodDelete, idPath("/v1/scrobbles/", id), nil)
 }
 
 // SetNowPlaying shows a track as playing. It needs a token that may scrobble.
