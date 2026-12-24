@@ -27,15 +27,36 @@ jobs:
           cache: false # nothing to download
       - run: go test -race -shuffle=on -cover ./...
 
-  lint:
+  contract:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: internal/contract
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version: stable
-          cache: false
+          cache-dependency-path: internal/contract/go.sum
+      - run: go test -race ./...
+
+  lint:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [., internal/contract]
+    defaults:
+      run:
+        working-directory: ${{ matrix.module }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache: false # the linter has its own
       - run: go mod tidy -diff
       - uses: golangci/golangci-lint-action@v10.0.0
         with:
           version: v2.16.0
+          working-directory: ${{ matrix.module }}
