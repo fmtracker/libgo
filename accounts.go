@@ -3,7 +3,6 @@ package fmtracker
 import (
 	"context"
 	"net/http"
-	"strconv"
 )
 
 // User is an account as its owner sees it.
@@ -112,7 +111,7 @@ func (c *Client) CreateToken(ctx context.Context, name string) (*CreatedToken, e
 
 // DeleteToken revokes a player token. It needs a session token.
 func (c *Client) DeleteToken(ctx context.Context, id int64) error {
-	return c.exec(ctx, http.MethodDelete, "/v1/me/tokens/"+strconv.FormatInt(id, 10), nil)
+	return c.exec(ctx, http.MethodDelete, idPath("/v1/me/tokens/", id), nil)
 }
 
 // ApproveLastfm lets the player that holds a Last.fm request token sign in as the user. It needs a
