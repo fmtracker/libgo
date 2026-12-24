@@ -56,6 +56,9 @@ token, err := oauth.WaitDevice(ctx, device)
 or through the browser, with `NewAuthCodeFlow`, `AuthCodeURL` and `Exchange`. See the
 [examples](example_test.go).
 
+`client.ListenBrainz()` and `client.Lastfm(apiKey)` speak those protocols, for programs that already
+do.
+
 ## Errors
 
 Every failed response is an `*fmtracker.Error` with the status, the server's code and message, and
