@@ -76,8 +76,17 @@ case errors.As(err, &apiErr) && apiErr.RetryAfter > 0:
 
 ## Development
 
-Tests run in GitHub Actions. The API is described by femme's
-[`openapi.yaml`](https://github.com/fmtracker/femme/blob/main/openapi/openapi.yaml).
+Tests run in GitHub Actions, in three layers:
+
+- `*_test.go`: the client against made-up responses.
+- `internal/contract`: the client against a copy of femme's
+  [`openapi.yaml`](https://github.com/fmtracker/femme/blob/main/openapi/openapi.yaml). It fails when
+  the document has something the client does not. It is a module of its own, for its dependencies.
+- `integration_test.go`: the client against a real femme, built at the commit that
+  [`ci.yml`](.github/workflows/ci.yml) names.
+
+To follow a change in femme's API, update that commit and the copy of `openapi.yaml`, and make the
+tests pass again.
 
 ## License
 
