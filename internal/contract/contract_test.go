@@ -28,6 +28,7 @@ import (
 	"github.com/pb33f/libopenapi-validator/errors"
 	"github.com/pb33f/libopenapi/datamodel/high/base"
 	v3 "github.com/pb33f/libopenapi/datamodel/high/v3"
+	"github.com/pb33f/libopenapi/orderedmap"
 
 	fmtracker "github.com/fmtracker/libgo"
 )
@@ -38,6 +39,12 @@ var spec []byte
 // uncovered lists the operations the client leaves out, with the reason.
 var uncovered = map[string]string{
 	"lastfmRead": "lastfmCall has the same methods and keeps tokens out of URLs",
+}
+
+// unsent lists parameters and body properties the client never sends, with the reason.
+var unsent = map[string]string{
+	"lastfmCall .api_sig": "the server does not verify signatures",
+	"submitListens .payload[].track_metadata.additional_info": "free-form, which the validator's strict mode refuses",
 }
 
 // discarded is what an operation returns when the client drops a response body on purpose.
@@ -120,7 +127,7 @@ var operations = map[string]func(context.Context, *fmtracker.Client) (any, error
 	"similarity": func(ctx context.Context, c *fmtracker.Client) (any, error) { return c.Similarity(ctx, "bob") },
 	"neighbours": func(ctx context.Context, c *fmtracker.Client) (any, error) { return c.Neighbours(ctx) },
 	"recommendations": func(ctx context.Context, c *fmtracker.Client) (any, error) {
-		return c.Recommendations(ctx, fmtracker.RecommendTracks, 100)
+		return c.Recommendations(ctx, fmtracker.RecommendTracks, fmtracker.RecommendationsOptions{Limit: 100})
 	},
 
 	"getArtist": func(ctx context.Context, c *fmtracker.Client) (any, error) { return c.Artist(ctx, 1) },
@@ -188,7 +195,7 @@ var operations = map[string]func(context.Context, *fmtracker.Client) (any, error
 		return discarded{}, c.ListenBrainz().SubmitListens(ctx, fmtracker.ListenSingle, fmtracker.Listen{
 			ListenedAt: when,
 			TrackMetadata: fmtracker.TrackMetadata{
-				ArtistName: "a", TrackName: "t", ReleaseName: "l", AdditionalInfo: map[string]any{},
+				ArtistName: "a", TrackName: "t", ReleaseName: "l",
 			},
 		})
 	},
@@ -255,7 +262,7 @@ type endpoint struct {
 	operation *v3.Operation
 }
 
-func load(t *testing.T) (libopenapi.Document, map[string]endpoint) {
+func load(t *testing.T) (*v3.Document, map[string]endpoint) {
 	t.Helper()
 	document, err := libopenapi.NewDocument(spec)
 	if err != nil {
@@ -269,9 +276,26 @@ func load(t *testing.T) (libopenapi.Document, map[string]endpoint) {
 	for path, item := range model.Model.Paths.PathItems.FromOldest() {
 		for method, operation := range item.GetOperations().FromOldest() {
 			endpoints[operation.OperationId] = endpoint{strings.ToUpper(method) + " " + path, operation}
+			allowReserved(operation)
 		}
 	}
-	return document, endpoints
+	return &model.Model, endpoints
+}
+
+// allowReserved lets forms hold reserved characters. The validator looks for them after decoding the
+// form, so it would refuse the ones that were properly encoded.
+func allowReserved(operation *v3.Operation) {
+	if operation.RequestBody == nil {
+		return
+	}
+	form := operation.RequestBody.Content.GetOrZero("application/x-www-form-urlencoded")
+	if form == nil {
+		return
+	}
+	form.Encoding = orderedmap.New[string, *v3.Encoding]()
+	for name := range form.Schema.Schema().Properties.KeysFromOldest() {
+		form.Encoding.Set(name, &v3.Encoding{AllowReserved: true})
+	}
 }
 
 func TestEveryOperationIsCovered(t *testing.T) {
@@ -297,16 +321,13 @@ func TestEveryOperationIsCovered(t *testing.T) {
 
 func TestOperations(t *testing.T) {
 	document, endpoints := load(t)
-	validate, errs := validator.NewValidator(document, config.WithStrictMode(), config.WithURLEncodedBodyValidation())
-	if len(errs) > 0 {
-		t.Fatal(errs)
-	}
+	validate := validator.NewValidatorFromV3Model(document, config.WithStrictMode(), config.WithURLEncodedBodyValidation())
 	for id, operation := range operations {
 		for _, sparse := range []bool{false, true} {
 			t.Run(id+"/sparse="+strconv.FormatBool(sparse), func(t *testing.T) {
 				t.Parallel()
 				var want any
-				requests := 0
+				requests, sent := 0, map[string]bool{}
 				mux := http.NewServeMux()
 				mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 					t.Errorf("%s %s is not in the document", r.Method, r.URL)
@@ -318,7 +339,7 @@ func TestOperations(t *testing.T) {
 						if other != id {
 							t.Errorf("called %s instead", other)
 						}
-						check(t, validate.ValidateHttpRequestSync, r)
+						check(t, validate.ValidateHttpRequestSync, r, sent)
 						want = answer(t, validate, w, r, id, endpoint.operation, sparse)
 					})
 				}
@@ -336,6 +357,11 @@ func TestOperations(t *testing.T) {
 				if requests == 0 {
 					t.Error("no request was made")
 				}
+				for _, name := range sendable(endpoints[id].operation) {
+					if _, excused := unsent[id+" "+name]; sent[name] == excused {
+						t.Errorf("%s: sent is %t, excused is %t", name, sent[name], excused)
+					}
+				}
 				if _, dropped := got.(discarded); dropped {
 					if want == nil {
 						t.Error("nothing was discarded")
@@ -351,8 +377,54 @@ func TestOperations(t *testing.T) {
 	}
 }
 
-// check validates a request against the document, leaving its body to be read again.
-func check(t *testing.T, validate func(*http.Request) (bool, []*errors.ValidationError), r *http.Request) {
+// sendable names the query parameters and body properties of an operation.
+func sendable(operation *v3.Operation) []string {
+	var names []string
+	for _, parameter := range operation.Parameters {
+		if parameter.In == "query" {
+			names = append(names, "?"+parameter.Name)
+		}
+	}
+	if operation.RequestBody != nil {
+		for media := range operation.RequestBody.Content.ValuesFromOldest() {
+			names = append(names, properties("", media.Schema.Schema())...)
+		}
+	}
+	return names
+}
+
+func properties(path string, schema *base.Schema) []string {
+	if schema.Items != nil {
+		return properties(path+"[]", schema.Items.A.Schema())
+	}
+	var names []string
+	if schema.Properties != nil {
+		for name, property := range schema.Properties.FromOldest() {
+			names = append(names, path+"."+name)
+			names = append(names, properties(path+"."+name, property.Schema())...)
+		}
+	}
+	return names
+}
+
+// note records the properties of a body under the names that properties gives them.
+func note(sent map[string]bool, path string, value any) {
+	switch value := value.(type) {
+	case map[string]any:
+		for name, property := range value {
+			sent[path+"."+name] = true
+			note(sent, path+"."+name, property)
+		}
+	case []any:
+		for _, item := range value {
+			note(sent, path+"[]", item)
+		}
+	}
+}
+
+// check validates a request against the document and adds what it has to sent. It leaves the body
+// to be read again.
+func check(t *testing.T, validate func(*http.Request) (bool, []*errors.ValidationError), r *http.Request, sent map[string]bool) {
 	t.Helper()
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -363,6 +435,26 @@ func check(t *testing.T, validate func(*http.Request) (bool, []*errors.Validatio
 		t.Errorf("invalid request %s %s\n%s%s", r.Method, r.RequestURI, body, describe(errs))
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
+
+	for name := range r.URL.Query() {
+		sent["?"+name] = true
+	}
+	switch r.Header.Get("Content-Type") {
+	case "application/json":
+		var value any
+		if err := json.Unmarshal(body, &value); err != nil {
+			t.Error(err)
+		}
+		note(sent, "", value)
+	case "application/x-www-form-urlencoded":
+		form, err := url.ParseQuery(string(body))
+		if err != nil {
+			t.Error(err)
+		}
+		for name := range form {
+			sent["."+name] = true
+		}
+	}
 }
 
 func describe(errs []*errors.ValidationError) string {
