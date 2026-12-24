@@ -123,6 +123,10 @@ func call[T any](ctx context.Context, c *Client, method, path string, query url.
 	if err != nil {
 		return nil, err
 	}
+	return decode[T](body)
+}
+
+func decode[T any](body []byte) (*T, error) {
 	out := new(T)
 	if err := json.Unmarshal(body, out); err != nil {
 		return nil, fmt.Errorf("fmtracker: decode response: %w", err)
@@ -163,6 +167,26 @@ func (c *Client) send(ctx context.Context, method, path string, query url.Values
 		req.Header.Set("X-Api-Key", c.apiKey)
 	}
 	return c.do(req)
+}
+
+// callForm sends a form and decodes the JSON response.
+func callForm[T any](ctx context.Context, c *Client, path string, form url.Values) (*T, error) {
+	body, err := c.sendForm(ctx, path, form)
+	if err != nil {
+		return nil, err
+	}
+	return decode[T](body)
+}
+
+// sendForm makes a request with a form body and, unlike send, no authentication.
+func (c *Client) sendForm(ctx context.Context, path string, form url.Values) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url(path, nil), strings.NewReader(form.Encode()))
+	if err != nil {
+		return nil, fmt.Errorf("fmtracker: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	_, body, err := c.do(req)
+	return body, err
 }
 
 // url joins an escaped path to the base URL.
