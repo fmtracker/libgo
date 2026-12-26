@@ -49,7 +49,8 @@ func WithAPIKey(clientID string) Option {
 
 // WithHTTPClient sends requests through httpClient instead of one with a 30 second timeout.
 // Nil keeps the default. Redirects are errors, unless httpClient has a CheckRedirect of its own:
-// following one can turn a write into a read that succeeds.
+// following one can turn a write into a read that succeeds. [Client.WatchNowPlaying] and
+// [Client.Export] ignore its Timeout, since they can take as long as they need.
 func WithHTTPClient(httpClient *http.Client) Option {
 	return func(c *Client) {
 		if httpClient != nil {
@@ -150,20 +151,50 @@ func (c *Client) send(ctx context.Context, method, path string, query url.Values
 
 // sendAs is send with another authentication scheme.
 func (c *Client) sendAs(ctx context.Context, scheme, method, path string, query url.Values, in any) (http.Header, []byte, error) {
-	var body io.Reader
+	var body []byte
+	contentType := ""
 	if in != nil {
 		data, err := json.Marshal(in)
 		if err != nil {
 			return nil, nil, fmt.Errorf("fmtracker: encode request: %w", err)
 		}
-		body = bytes.NewReader(data)
+		body, contentType = data, "application/json"
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.url(path, query), body)
+	req, err := c.request(ctx, scheme, method, path, query, contentType, body)
 	if err != nil {
-		return nil, nil, fmt.Errorf("fmtracker: %w", err)
+		return nil, nil, err
 	}
-	if in != nil {
-		req.Header.Set("Content-Type", "application/json")
+	return c.do(req)
+}
+
+// sendRaw makes a request with a body of another type than JSON, and Bearer authentication.
+func (c *Client) sendRaw(ctx context.Context, method, path, contentType string, body []byte) ([]byte, error) {
+	req, err := c.request(ctx, "Bearer", method, path, nil, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	_, out, err := c.do(req)
+	return out, err
+}
+
+// sendImage uploads an image in the type its first bytes show.
+func (c *Client) sendImage(ctx context.Context, path string, image []byte) error {
+	_, err := c.sendRaw(ctx, http.MethodPut, path, http.DetectContentType(image), image)
+	return err
+}
+
+// request builds a request with the client's credentials. A nil body is none.
+func (c *Client) request(ctx context.Context, scheme, method, path string, query url.Values, contentType string, body []byte) (*http.Request, error) {
+	var reader io.Reader
+	if body != nil {
+		reader = bytes.NewReader(body) // which also sets the Content-Length
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.url(path, query), reader)
+	if err != nil {
+		return nil, fmt.Errorf("fmtracker: %w", err)
+	}
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
 	}
 	if c.token != "" {
 		req.Header.Set("Authorization", scheme+" "+c.token)
@@ -171,7 +202,19 @@ func (c *Client) sendAs(ctx context.Context, scheme, method, path string, query 
 	if c.apiKey != "" {
 		req.Header.Set("X-Api-Key", c.apiKey)
 	}
-	return c.do(req)
+	return req, nil
+}
+
+// stream makes a GET request whose response may take longer than the HTTP client's timeout, so
+// only ctx bounds it. The caller closes the body.
+func (c *Client) stream(ctx context.Context, path string) (*http.Response, error) {
+	req, err := c.request(ctx, "Bearer", http.MethodGet, path, nil, "", nil)
+	if err != nil {
+		return nil, err
+	}
+	httpClient := *c.httpClient // the same connections, without the timeout
+	httpClient.Timeout = 0
+	return c.open(&httpClient, req)
 }
 
 // callForm sends a form and decodes the JSON response.
@@ -204,20 +247,30 @@ func (c *Client) url(path string, query url.Values) string {
 
 // do makes the request and returns the headers and body of a successful response.
 func (c *Client) do(req *http.Request) (http.Header, []byte, error) {
-	req.Header.Set("User-Agent", c.userAgent)
-	res, err := c.httpClient.Do(req)
+	res, err := c.open(c.httpClient, req)
 	if err != nil {
-		return nil, nil, fmt.Errorf("fmtracker: %w", err)
+		return nil, nil, err
 	}
 	defer res.Body.Close()
-	if res.StatusCode/100 != 2 {
-		// Whatever part of the body arrives only adds detail to the status.
-		body, _ := io.ReadAll(io.LimitReader(res.Body, maxErrorBody))
-		return nil, nil, newError(res, body)
-	}
 	body, err := io.ReadAll(res.Body)
 	if err != nil {
 		return nil, nil, fmt.Errorf("fmtracker: read response: %w", err)
 	}
 	return res.Header, body, nil
+}
+
+// open makes the request and returns a successful response, whose body the caller closes.
+func (c *Client) open(httpClient *http.Client, req *http.Request) (*http.Response, error) {
+	req.Header.Set("User-Agent", c.userAgent)
+	res, err := httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("fmtracker: %w", err)
+	}
+	if res.StatusCode/100 != 2 {
+		defer res.Body.Close()
+		// Whatever part of the body arrives only adds detail to the status.
+		body, _ := io.ReadAll(io.LimitReader(res.Body, maxErrorBody))
+		return nil, newError(res, body)
+	}
+	return res, nil
 }

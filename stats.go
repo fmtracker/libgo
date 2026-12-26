@@ -24,11 +24,18 @@ type NowPlaying struct {
 	Album     *Titled   `json:"album"`            // nil if unknown
 	Client    string    `json:"client,omitempty"` // empty if unknown
 	StartedAt Timestamp `json:"started_at"`
+	Cover     string    `json:"cover,omitempty"` // a path for [Client.Image] when the user set a cover
 }
 
 // Profile is a user's public page.
 type Profile struct {
-	Username  string    `json:"username"`
+	Username    string `json:"username"`
+	DisplayName string `json:"display_name,omitempty"` // empty if none
+	Avatar      string `json:"avatar,omitempty"`       // a path for [Client.Image]; empty if none
+	Banner      string `json:"banner,omitempty"`       // a path for [Client.Image]; empty if none
+	// About is Markdown and HTML exactly as the user typed it. Sanitize it before showing it as
+	// HTML.
+	About     string    `json:"about,omitempty"`
 	CreatedAt Timestamp `json:"created_at"`
 	Totals
 	NowPlaying *NowPlaying `json:"now_playing"` // nil if nothing is

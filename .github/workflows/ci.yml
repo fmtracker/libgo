@@ -44,7 +44,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       # Update internal/contract/openapi.yaml with it.
-      FEMME_COMMIT: 559b217dda0f11ae09b67f8f2884ce48b91fb63b
+      FEMME_COMMIT: d86390ab830c0e6aef9b750bbece42557516bcf1
       ZIG_VERSION: 0.17.1
     services:
       postgres:
@@ -81,7 +81,7 @@ jobs:
         run: zig build -Doptimize=ReleaseSafe -Dcpu=baseline
       - name: Test against femme
         env:
-          DATABASE_URL: postgresql://femme@127.0.0.1:5432/femme
+          FEMME_DATABASE_URL: postgresql://femme@127.0.0.1:5432/femme
           FEMME_TRUST_PROXY: "1"
           FEMME_WEB_URL: https://web.example.com
           FEMME_URL: http://127.0.0.1:5882

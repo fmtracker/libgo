@@ -2,9 +2,11 @@ package fmtracker
 
 import (
 	"context"
+	"fmt"
 	"mime"
 	"net/http"
 	"net/url"
+	"strings"
 )
 
 // ArtSize is how large an image to ask for.
@@ -35,6 +37,30 @@ func (c *Client) AlbumArt(ctx context.Context, albumID int64, size ArtSize) (*Ar
 // ArtistArt returns an image of an artist.
 func (c *Client) ArtistArt(ctx context.Context, artistID int64, size ArtSize) (*Art, error) {
 	return c.art(ctx, idPath("/v1/art/artists/", artistID), size)
+}
+
+// Image returns an image that users supplied, at the path a field such as [Scrobble.Cover] or
+// [Profile.Avatar] has. Anyone who has the path can open it, also after the user turns private. It
+// stops working once the image is replaced or removed.
+func (c *Client) Image(ctx context.Context, path string) (*Art, error) {
+	// Anything else would change the host the token goes to.
+	if !strings.HasPrefix(path, "/") {
+		return nil, fmt.Errorf("fmtracker: image path %q does not start with /", path)
+	}
+	return c.art(ctx, path, "")
+}
+
+// SetCover sets the image of a track for the user's own plays: a JPEG, PNG or WebP image of at most
+// 1 MB. One user's covers hold at most 100 MB together, and 500 of them an hour can be new. It
+// needs a token that may scrobble.
+func (c *Client) SetCover(ctx context.Context, trackID int64, image []byte) error {
+	return c.sendImage(ctx, idPath("/v1/me/covers/", trackID), image)
+}
+
+// RemoveCover goes back to the usual art for a track, if the user had set a cover. It needs a token
+// that may scrobble.
+func (c *Client) RemoveCover(ctx context.Context, trackID int64) error {
+	return c.exec(ctx, http.MethodDelete, idPath("/v1/me/covers/", trackID), nil)
 }
 
 func (c *Client) art(ctx context.Context, path string, size ArtSize) (*Art, error) {

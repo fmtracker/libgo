@@ -19,6 +19,8 @@ const (
 	ErrForbidden      ErrorCode = "forbidden"
 	ErrNotFound       ErrorCode = "not_found"
 	ErrUsernameTaken  ErrorCode = "username_taken"
+	ErrConflict       ErrorCode = "conflict" // the change would make a play that exists already
+	ErrTooLarge       ErrorCode = "too_large"
 	ErrRateLimited    ErrorCode = "rate_limited"
 	ErrInternal       ErrorCode = "internal"
 )
@@ -130,6 +132,10 @@ func statusCode(status int) ErrorCode {
 		return ErrForbidden
 	case status == http.StatusNotFound:
 		return ErrNotFound
+	case status == http.StatusConflict:
+		return ErrConflict
+	case status == http.StatusRequestEntityTooLarge:
+		return ErrTooLarge
 	case status == http.StatusTooManyRequests:
 		return ErrRateLimited
 	case status >= http.StatusInternalServerError:

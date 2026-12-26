@@ -9,7 +9,9 @@ import (
 // Neighbour is a user with similar taste.
 type Neighbour struct {
 	Username      string   `json:"username"`
-	SharedTaste   float64  `json:"shared_taste"` // 0 to 100
+	DisplayName   string   `json:"display_name,omitempty"` // empty if none
+	Avatar        string   `json:"avatar,omitempty"`       // a path for [Client.Image]; empty if none
+	SharedTaste   float64  `json:"shared_taste"`           // 0 to 100
 	SharedArtists []string `json:"shared_artists"`
 	SharedGenres  []string `json:"shared_genres"`
 }

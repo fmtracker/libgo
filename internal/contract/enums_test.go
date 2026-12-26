@@ -15,20 +15,34 @@ import (
 // enums are the client's constants for each enum in the document.
 var enums = []string{
 	names(fmtracker.ErrInvalidRequest, fmtracker.ErrUnauthorized, fmtracker.ErrForbidden, fmtracker.ErrNotFound,
-		fmtracker.ErrUsernameTaken, fmtracker.ErrRateLimited, fmtracker.ErrInternal),
+		fmtracker.ErrUsernameTaken, fmtracker.ErrConflict, fmtracker.ErrTooLarge, fmtracker.ErrRateLimited, fmtracker.ErrInternal),
 	names(fmtracker.TokenAPI, fmtracker.TokenLastfm),
 	names(fmtracker.SubmissionAccepted, fmtracker.SubmissionDuplicate, fmtracker.SubmissionTooShort,
 		fmtracker.SubmissionBadArtist, fmtracker.SubmissionBadTrack, fmtracker.SubmissionTooOld, fmtracker.SubmissionTooNew),
-	names(fmtracker.SourceNative, fmtracker.SourceListenBrainz, fmtracker.SourceLastfm),
+	names(fmtracker.SourceNative, fmtracker.SourceListenBrainz, fmtracker.SourceLastfm, fmtracker.SourceImport),
+	names(fmtracker.KindArtists, fmtracker.KindAlbums, fmtracker.KindTracks),
+	names(fmtracker.KindAlbums, fmtracker.KindTracks), // of an artist's top list
 	names(fmtracker.ByDay, fmtracker.ByWeek, fmtracker.ByMonth, fmtracker.ByHourOfDay, fmtracker.ByWeekday),
 	names(fmtracker.TopArtists, fmtracker.TopAlbums, fmtracker.TopTracks, fmtracker.TopGenres, fmtracker.TopCountries, fmtracker.TopYears),
 	names(fmtracker.RecommendArtists, fmtracker.RecommendTracks),
 	names(fmtracker.RecommendationsReady, fmtracker.RecommendationsNotEnoughData),
 	names(fmtracker.ArtSmall, fmtracker.ArtMedium, fmtracker.ArtLarge),
 	names(fmtracker.ListenSingle, fmtracker.ListenPlayingNow, fmtracker.ListenImport),
-	// The client writes these itself.
-	names("auth.getToken", "auth.getSession", "auth.getMobileSession", "track.updateNowPlaying", "track.scrobble"),
+	// The client writes these itself, but for the reads.
+	names(append(lastfmReads, "auth.getMobileSession", "track.updateNowPlaying", "track.removeNowPlaying",
+		"track.scrobble", "track.love", "track.unlove")...),
 	names("xml", "json"),
+	// The client leaves the reads of Last.fm, and so their parameters, to /v1.
+	names(lastfmReads...),
+	names("overall", "7day", "1month", "3month", "6month", "12month"),
+	names("0", "1"),
+}
+
+// lastfmReads are the Last.fm methods that also take GET: sign-in, and reads the client leaves out.
+var lastfmReads = []string{
+	"auth.getToken", "auth.getSession", "user.getInfo", "user.getRecentTracks", "user.getTopArtists",
+	"user.getTopAlbums", "user.getTopTracks", "user.getTopTags", "user.getLovedTracks", "artist.getInfo",
+	"album.getInfo", "track.getInfo", "artist.search", "album.search", "track.search",
 }
 
 func names[T ~string](values ...T) string {

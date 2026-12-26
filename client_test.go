@@ -133,6 +133,11 @@ func TestErrors(t *testing.T) {
 			fmtracker.Error{StatusCode: 502, Code: fmtracker.ErrInternal},
 			fmtracker.ErrInternal, "fmtracker: 502 internal: Bad Gateway",
 		},
+		"too large for a proxy": {
+			http.StatusRequestEntityTooLarge, "<h1>413 Request Entity Too Large</h1>",
+			fmtracker.Error{StatusCode: 413, Code: fmtracker.ErrTooLarge},
+			fmtracker.ErrTooLarge, "fmtracker: 413 too_large: Request Entity Too Large",
+		},
 		"a status without a code": {
 			http.StatusTeapot, "",
 			fmtracker.Error{StatusCode: 418},

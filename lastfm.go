@@ -23,7 +23,9 @@ const (
 )
 
 // Lastfm speaks the Last.fm 2.0 protocol, for programs written for it. New programs are better off
-// with [Client.SubmitScrobbles] and [Client.OAuth].
+// with [Client.SubmitScrobbles] and [Client.OAuth]. It has sign-in and the methods that players
+// call, but none of the reads, such as user.getRecentTracks: the /v1 calls return the same in a
+// more precise form.
 type Lastfm struct {
 	client *Client
 	apiKey string
@@ -90,6 +92,13 @@ func (l *Lastfm) ApprovalURL(token string) string {
 	return l.client.url("/api/auth/", url.Values{"api_key": {l.apiKey}, "token": {token}})
 }
 
+// CallbackURL returns where a web app sends the browser to sign in. Once the user approves, the
+// browser comes back to callback, an http or https address without a user name or fragment, with a
+// token that [Lastfm.Session] trades for a session within 2 minutes.
+func (l *Lastfm) CallbackURL(callback string) string {
+	return l.client.url("/api/auth/", url.Values{"api_key": {l.apiKey}, "cb": {callback}})
+}
+
 // Session trades an approved request token for a session. The error is [ErrLastfmNotApproved]
 // until the user approves it.
 func (l *Lastfm) Session(ctx context.Context, token string) (*LastfmSession, error) {
@@ -128,6 +137,27 @@ func (l *Lastfm) UpdateNowPlaying(ctx context.Context, sessionKey string, track 
 		return 0, err
 	}
 	return response.NowPlaying.IgnoredMessage.Code, nil
+}
+
+// RemoveNowPlaying shows nothing as playing.
+func (l *Lastfm) RemoveNowPlaying(ctx context.Context, sessionKey string) error {
+	_, err := lastfmCall[struct{}](ctx, l, "track.removeNowPlaying", url.Values{"sk": {sessionKey}})
+	return err
+}
+
+// Love marks a track as loved.
+func (l *Lastfm) Love(ctx context.Context, sessionKey, artist, track string) error {
+	return l.love(ctx, "track.love", sessionKey, artist, track)
+}
+
+// Unlove stops loving a track.
+func (l *Lastfm) Unlove(ctx context.Context, sessionKey, artist, track string) error {
+	return l.love(ctx, "track.unlove", sessionKey, artist, track)
+}
+
+func (l *Lastfm) love(ctx context.Context, method, sessionKey, artist, track string) error {
+	_, err := lastfmCall[struct{}](ctx, l, method, url.Values{"sk": {sessionKey}, "artist": {artist}, "track": {track}})
+	return err
 }
 
 // Scrobble submits 1 to 50 plays.

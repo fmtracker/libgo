@@ -2,7 +2,7 @@ openapi: "3.1.0"
 info:
   title: femme
   version: "0.1.0"
-  description: "Listening tracker API: scrobbling, statistics, discovery and cover art. Times are Unix seconds. Reads without a token are rate limited per address; send an app's client_id as X-Api-Key or api_key for a higher limit."
+  description: "Listening tracker API: scrobbling, statistics, discovery and cover art. Times are Unix seconds. Reads without a token are rate limited per address; send an app's client_id as X-Api-Key or api_key for a higher limit. Each counted read has the headers X-RateLimit-Limit, X-RateLimit-Remaining and X-RateLimit-Reset-In, the seconds until the count starts over. A successful read has an ETag: send it back as If-None-Match, and an unchanged answer is an empty 304, which still counts as a read. Art, exports and streams have none."
 servers:
   - url: "/"
 paths:
@@ -70,7 +70,7 @@ paths:
     get:
       operationId: getMe
       summary: Own account
-      description: Needs a session or app token.
+      description: "Works with every kind of token, so a player can check the one it was given."
       security:
         - bearer: []
       responses:
@@ -80,14 +80,16 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/User"
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "401":
           "$ref": "#/components/responses/Unauthorized"
         "403":
           "$ref": "#/components/responses/Forbidden"
     patch:
       operationId: updateMe
-      summary: Change privacy
-      description: Needs a session token.
+      summary: Change privacy, the username or the display name
+      description: "Needs a session token. Only what is sent changes, and at least one is needed. A username can change 5 times a day, and the old one is free for anyone at once."
       security:
         - bearer: []
       requestBody:
@@ -96,10 +98,18 @@ paths:
           application/json:
             schema:
               type: object
-              required: ["is_private"]
               properties:
                 is_private:
                   type: boolean
+                username:
+                  type: string
+                  pattern: "^[A-Za-z0-9_-]{2,32}$"
+                display_name:
+                  type: string
+                  description: "Up to 50 characters. Empty for none"
+                about:
+                  type: string
+                  description: "Up to 10000 characters, kept as typed. Empty for none"
       responses:
         "200":
           description: Success
@@ -113,6 +123,10 @@ paths:
           "$ref": "#/components/responses/Unauthorized"
         "403":
           "$ref": "#/components/responses/Forbidden"
+        "409":
+          description: The username is taken
+        "429":
+          "$ref": "#/components/responses/RateLimited"
     delete:
       operationId: deleteMe
       summary: Delete the account and all its data
@@ -140,11 +154,85 @@ paths:
           "$ref": "#/components/responses/Forbidden"
         "429":
           "$ref": "#/components/responses/RateLimited"
+  /v1/me/avatar:
+    put:
+      operationId: setAvatar
+      summary: Set your avatar
+      description: "Needs a session token. The body is a JPEG, PNG or WebP image of at most 1 MB. 60 pictures an hour can be new."
+      security:
+        - bearer: []
+      requestBody:
+        required: true
+        content:
+          image/jpeg: {}
+          image/png: {}
+          image/webp: {}
+      responses:
+        "204":
+          description: Done
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "429":
+          "$ref": "#/components/responses/RateLimited"
+    delete:
+      operationId: removeAvatar
+      summary: Remove your avatar
+      description: "Needs a session token. Fine when there was none."
+      security:
+        - bearer: []
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+  /v1/me/banner:
+    put:
+      operationId: setBanner
+      summary: Set your banner
+      description: "Needs a session token. The body is a JPEG, PNG or WebP image of at most 1 MB. 60 pictures an hour can be new."
+      security:
+        - bearer: []
+      requestBody:
+        required: true
+        content:
+          image/jpeg: {}
+          image/png: {}
+          image/webp: {}
+      responses:
+        "204":
+          description: Done
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "429":
+          "$ref": "#/components/responses/RateLimited"
+    delete:
+      operationId: removeBanner
+      summary: Remove your banner
+      description: "Needs a session token. Fine when there was none."
+      security:
+        - bearer: []
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
   /v1/me/password:
     post:
       operationId: changePassword
-      summary: Change the password and end other sessions
-      description: Needs a session token.
+      summary: Change the password and sign out everything else
+      description: "Needs a session token, which stays valid. Every other token of the user stops working, so players and apps have to sign in again."
       security:
         - bearer: []
       requestBody:
@@ -190,6 +278,8 @@ paths:
                     type: array
                     items:
                       "$ref": "#/components/schemas/Token"
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "401":
           "$ref": "#/components/responses/Unauthorized"
         "403":
@@ -275,6 +365,44 @@ paths:
           "$ref": "#/components/responses/Forbidden"
         "404":
           "$ref": "#/components/responses/NotFound"
+  /v1/me/lastfm/authorize:
+    post:
+      operationId: authorizeLastfmCallback
+      summary: Approve a Last.fm web app
+      description: "Needs a session token. Anyone can ask for any callback, so show its host to the user first, with a warning when it is plain http. The token in redirect_to works once, for 2 minutes, in auth.getSession with the same api_key."
+      security:
+        - bearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: ["callback", "api_key"]
+              properties:
+                callback:
+                  type: string
+                  description: The cb that /api/auth/ passed to the website
+                api_key:
+                  type: string
+                  description: The api_key that /api/auth/ passed to the website
+      responses:
+        "200":
+          description: Where to send the browser
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["redirect_to"]
+                properties:
+                  redirect_to:
+                    type: string
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
   /v1/me/neighbours:
     get:
       operationId: neighbours
@@ -291,6 +419,8 @@ paths:
                 type: array
                 items:
                   "$ref": "#/components/schemas/Neighbour"
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "401":
           "$ref": "#/components/responses/Unauthorized"
         "403":
@@ -324,6 +454,8 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/Recommendations"
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "400":
           "$ref": "#/components/responses/BadRequest"
         "401":
@@ -362,7 +494,91 @@ paths:
           "$ref": "#/components/responses/BadRequest"
         "401":
           "$ref": "#/components/responses/Unauthorized"
+    delete:
+      operationId: deleteScrobbles
+      summary: "Delete own plays by filter"
+      description: "Needs a session token. Deletes the plays that match every filter given, for good. At least one filter is needed, and an unknown one is refused."
+      security:
+        - bearer: []
+      parameters:
+        - name: ids
+          in: query
+          required: false
+          schema:
+            type: string
+          description: "Up to 1000 play ids, separated by commas"
+        - name: artist
+          in: query
+          required: false
+          schema:
+            type: integer
+          description: "Artist id"
+        - name: album
+          in: query
+          required: false
+          schema:
+            type: integer
+          description: "Album id"
+        - name: track
+          in: query
+          required: false
+          schema:
+            type: integer
+          description: "Track id"
+        - "$ref": "#/components/parameters/From"
+        - "$ref": "#/components/parameters/To"
+        - name: source
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: ["native", "listenbrainz", "lastfm", "import"]
+          description: "How the play arrived; import undoes every import"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["deleted"]
+                properties:
+                  deleted:
+                    type: integer
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
   "/v1/scrobbles/{id}":
+    patch:
+      operationId: editScrobble
+      summary: "Give one play other names"
+      description: "Needs a session token. Fields left out stay as they are, and an empty album takes the play off its album. A name that a correction replaces is replaced here too. The player sending the play again would store it again under its old names; use a correction to change those too."
+      security:
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/PlayChanges"
+      responses:
+        "204":
+          description: Done
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "409":
+          "$ref": "#/components/responses/Conflict"
     delete:
       operationId: deleteScrobble
       summary: Delete an own play
@@ -411,6 +627,282 @@ paths:
           description: Done
         "401":
           "$ref": "#/components/responses/Unauthorized"
+  /v1/users:
+    get:
+      operationId: searchUsers
+      summary: Public users by the start of their name
+      description: "Private users never appear. Text that no name can start with finds nobody."
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 10
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["users"]
+                properties:
+                  users:
+                    type: array
+                    items:
+                      type: object
+                      required: ["username", "display_name", "avatar", "created_at"]
+                      properties:
+                        username:
+                          type: string
+                        display_name:
+                          type: ["string", "null"]
+                        avatar:
+                          type: ["string", "null"]
+                          description: "Path of the image on this server"
+                        created_at:
+                          type: integer
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+  "/v1/charts/{kind}":
+    get:
+      operationId: chart
+      summary: What everyone played in the last days
+      description: "Ordered by listeners, then plays. Private users are not counted."
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - name: kind
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: ["artists", "albums", "tracks"]
+        - name: days
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 30
+            default: 7
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["items"]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      "$ref": "#/components/schemas/ChartItem"
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/artists/{id}/top/{kind}":
+    get:
+      operationId: artistTop
+      summary: An artist's most played tracks or albums
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Id"
+        - name: kind
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: ["tracks", "albums"]
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["items"]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      "$ref": "#/components/schemas/ItemPlays"
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/albums/{id}/tracks":
+    get:
+      operationId: albumTracks
+      summary: Tracks played from an album
+      description: "Most played first, at most 200."
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["items"]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      "$ref": "#/components/schemas/AlbumTrack"
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/artists/{id}/listeners":
+    get:
+      operationId: artistListeners
+      summary: Who played an artist most
+      description: "Private users never appear."
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Id"
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 10
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Listeners"
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/albums/{id}/listeners":
+    get:
+      operationId: albumListeners
+      summary: Who played an album most
+      description: "Private users never appear."
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Id"
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 10
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Listeners"
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/tracks/{id}/listeners":
+    get:
+      operationId: trackListeners
+      summary: Who played a track most
+      description: "Private users never appear."
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Id"
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 10
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Listeners"
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "404":
+          "$ref": "#/components/responses/NotFound"
   "/v1/users/{username}":
     get:
       operationId: getProfile
@@ -427,8 +919,33 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/Profile"
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "404":
           "$ref": "#/components/responses/NotFound"
+  "/v1/users/{username}/now-playing":
+    get:
+      operationId: streamNowPlaying
+      summary: What is playing, live
+      description: "Server-sent events, for EventSource in a browser. The first now_playing event says what is playing, and another follows within about a second of each change. Its data is a NowPlaying object, or null when nothing plays. A comment line every 15 seconds keeps the connection open. A private profile needs the Authorization header, which EventSource in a browser cannot send: use fetch and read the body as it arrives. The stream ends when the profile turns private, unless the token may read it. The stream of a private profile also ends when its token stops working. One address can hold 20 streams."
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Username"
+      responses:
+        "200":
+          description: Success
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "429":
+          "$ref": "#/components/responses/RateLimited"
   "/v1/users/{username}/scrobbles":
     get:
       operationId: history
@@ -452,6 +969,8 @@ paths:
           schema:
             type: string
           description: The next value of the previous page
+        - "$ref": "#/components/parameters/From"
+        - "$ref": "#/components/parameters/To"
       responses:
         "200":
           description: Success
@@ -459,6 +978,8 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/History"
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "400":
           "$ref": "#/components/responses/BadRequest"
         "404":
@@ -482,6 +1003,8 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/Summary"
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "400":
           "$ref": "#/components/responses/BadRequest"
         "404":
@@ -513,6 +1036,8 @@ paths:
                 type: array
                 items:
                   "$ref": "#/components/schemas/Bucket"
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "400":
           "$ref": "#/components/responses/BadRequest"
         "404":
@@ -563,6 +1088,8 @@ paths:
                     type: array
                     items:
                       "$ref": "#/components/schemas/TopItem"
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "400":
           "$ref": "#/components/responses/BadRequest"
         "404":
@@ -583,14 +1110,537 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/Similarity"
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "401":
           "$ref": "#/components/responses/Unauthorized"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  /v1/me/corrections:
+    post:
+      operationId: addCorrection
+      summary: "Always replace a name"
+      description: "Needs a session token. Replaces the name in the caller's past plays, loves and covers, and in every new play from any player. The answer shows the correction as stored: a name that another correction replaces is followed to its final name. Other users are not affected. Past plays cannot be separated again. A user has at most 1000 corrections."
+      security:
+        - bearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/CorrectionRequest"
+      responses:
+        "201":
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Correction"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+    get:
+      operationId: listCorrections
+      summary: "The caller's corrections"
+      description: "Needs a session token."
+      security:
+        - bearer: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["corrections"]
+                properties:
+                  corrections:
+                    type: array
+                    items:
+                      "$ref": "#/components/schemas/Correction"
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+  "/v1/me/corrections/{id}":
+    delete:
+      operationId: deleteCorrection
+      summary: "Stop replacing a name"
+      description: "Needs a session token. Plays corrected so far keep their names."
+      security:
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Id"
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  /v1/me/export:
+    get:
+      operationId: exportAll
+      summary: "Everything the caller has, in one file"
+      description: "Needs a session token, or an app token with read:private. A user can have one export or upload under way, an address two, and the server four. One JSON object per line: the user, then scrobbles, loves, corrections and covers. A file that broke off ends without the last chunk, which HTTP clients report as an error."
+      security:
+        - bearer: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/x-ndjson:
+              schema:
+                type: string
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "429":
+          "$ref": "#/components/responses/RateLimited"
+  /v1/me/imports:
+    post:
+      operationId: startImport
+      summary: "Import listening history from a file"
+      description: "Needs a session token. Takes a file of at most 32 MB and 500,000 entries, sent with a Content-Length: a femme export, the lines of a ListenBrainz export, Spotify's extended streaming history, a CSV or JSON file from an export tool for Last.fm, or one JSON object per line with artist, title and listened_at. The worker stores it in the background. Sending a file again adds nothing. At most 5 imports wait at a time. A user can have one export or upload under way, an address two, and the server four."
+      security:
+        - bearer: []
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        "202":
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Import"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "413":
+          "$ref": "#/components/responses/TooLarge"
+        "429":
+          "$ref": "#/components/responses/RateLimited"
+    get:
+      operationId: listImports
+      summary: "The caller's last 100 imports"
+      description: "Needs a session token."
+      security:
+        - bearer: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["imports"]
+                properties:
+                  imports:
+                    type: array
+                    items:
+                      "$ref": "#/components/schemas/Import"
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+  "/v1/me/imports/{id}":
+    get:
+      operationId: getImport
+      summary: "How far an import is"
+      description: "Needs a session token."
+      security:
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Import"
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+    delete:
+      operationId: stopImport
+      summary: "Stop and forget an import"
+      description: "Needs a session token. Plays stored so far stay."
+      security:
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Id"
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/me/loves/{kind}/{id}":
+    parameters:
+      - name: kind
+        in: path
+        required: true
+        schema:
+          type: string
+          enum: ["artists", "albums", "tracks"]
+      - "$ref": "#/components/parameters/Id"
+    put:
+      operationId: love
+      summary: Love an artist, album or track
+      description: "Any token that may scrobble. Repeating it keeps the first date. A love counts as ten plays in shared taste and recommendations."
+      security:
+        - bearer: []
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+    delete:
+      operationId: unlove
+      summary: Stop loving an artist, album or track
+      description: "Any token that may scrobble. Fine when it was not loved."
+      security:
+        - bearer: []
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/users/{username}/shouts":
+    get:
+      operationId: listShouts
+      summary: Shouts on a profile, newest first
+      description: "What a private user wrote shows only to that user."
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Username"
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: before
+          in: query
+          required: false
+          schema:
+            type: integer
+          description: The `next` of the page before
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["items", "next"]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      "$ref": "#/components/schemas/Shout"
+                  next:
+                    type: ["integer", "null"]
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+    post:
+      operationId: shout
+      summary: Leave a shout on a profile
+      description: "Needs a session token. A private user can shout only on the own profile. At most 30 an hour."
+      security:
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Username"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: ["body"]
+              properties:
+                body:
+                  type: string
+                  description: "1 to 1000 characters of plain text; line breaks are kept"
+      responses:
+        "201":
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Shout"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "429":
+          "$ref": "#/components/responses/RateLimited"
+  "/v1/shouts/{id}":
+    delete:
+      operationId: deleteShout
+      summary: Delete a shout you wrote, or one on your profile
+      description: Needs a session token.
+      security:
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Id"
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/users/{username}/loves":
+    get:
+      operationId: listLoves
+      summary: "What a user loves, latest first"
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - "$ref": "#/components/parameters/Username"
+        - name: kind
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: ["artists", "albums", "tracks"]
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: before
+          in: query
+          required: false
+          schema:
+            type: string
+          description: The next value of the previous page
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {"type":"object","required":["items","next"],"properties":{"items":{"type":"array","items":{"type":"object","required":["id","name","artist","loved_at"],"properties":{"id":{"type":"integer"},"name":{"type":"string"},"artist":{"type":["string","null"],"description":"Null for an artist"},"loved_at":{"type":"integer"}}}},"next":{"type":["string","null"],"description":"Pass as before for the next page"}}}
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  /v1/search:
+    get:
+      operationId: search
+      summary: Find artists, albums and tracks by part of their name
+      description: "The exact name comes first, then names that start with q, then names that contain it, each group by plays."
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: kind
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: ["artists", "albums", "tracks"]
+          description: "Default all three"
+        - name: artist
+          in: query
+          required: false
+          schema:
+            type: string
+          description: "Only albums and tracks of artists whose name contains this"
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 10
+          description: "Per kind"
+      responses:
+        "200":
+          description: "Success. An unknown mbid is left out, as are the kinds not asked for."
+          content:
+            application/json:
+              schema: {"type":"object","properties":{"artists":{"type":"array","items":{"type":"object","required":["id","name"],"properties":{"id":{"type":"integer"},"name":{"type":"string"},"artist":{"$ref":"#/components/schemas/Named"},"mbid":{"type":"string"}}}},"albums":{"type":"array","items":{"type":"object","required":["id","name"],"properties":{"id":{"type":"integer"},"name":{"type":"string"},"artist":{"$ref":"#/components/schemas/Named"},"mbid":{"type":"string"}}}},"tracks":{"type":"array","items":{"type":"object","required":["id","name"],"properties":{"id":{"type":"integer"},"name":{"type":"string"},"artist":{"$ref":"#/components/schemas/Named"},"mbid":{"type":"string"}}}}}}
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+  /v1/artists:
+    get:
+      operationId: findArtist
+      summary: The same as by id, found by name or MusicBrainz id
+      description: "Needs name or mbid. Capitals and extra spaces do not matter. Another name of an artist finds the artist it belongs to."
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - name: name
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: mbid
+          in: query
+          required: false
+          schema:
+            type: string
+          description: "A MusicBrainz artist id, tried before the names"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Artist"
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  /v1/albums:
+    get:
+      operationId: findAlbum
+      summary: The same as by id, found by name or MusicBrainz id
+      description: "Needs artist and title, or mbid. Capitals and extra spaces do not matter."
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - name: artist
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: title
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: mbid
+          in: query
+          required: false
+          schema:
+            type: string
+          description: "A MusicBrainz release group id, tried before the names"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Album"
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  /v1/tracks:
+    get:
+      operationId: findTrack
+      summary: The same as by id, found by name or MusicBrainz id
+      description: "Needs artist and title, or mbid. Capitals and extra spaces do not matter."
+      security:
+        - {}
+        - bearer: []
+      parameters:
+        - name: artist
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: title
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: mbid
+          in: query
+          required: false
+          schema:
+            type: string
+          description: "A MusicBrainz recording id, tried before the names"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Track"
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "400":
+          "$ref": "#/components/responses/BadRequest"
         "404":
           "$ref": "#/components/responses/NotFound"
   "/v1/artists/{id}":
     get:
       operationId: getArtist
       summary: Artist metadata and totals
+      description: "An artist that was joined with another answers under its old id too, with the id and the name it has now."
+      security:
+        - {}
+        - bearer: []
       parameters:
         - "$ref": "#/components/parameters/Id"
       responses:
@@ -600,12 +1650,17 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/Artist"
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "404":
           "$ref": "#/components/responses/NotFound"
   "/v1/albums/{id}":
     get:
       operationId: getAlbum
       summary: Album metadata and totals
+      security:
+        - {}
+        - bearer: []
       parameters:
         - "$ref": "#/components/parameters/Id"
       responses:
@@ -615,12 +1670,17 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/Album"
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "404":
           "$ref": "#/components/responses/NotFound"
   "/v1/tracks/{id}":
     get:
       operationId: getTrack
       summary: Track metadata and totals
+      security:
+        - {}
+        - bearer: []
       parameters:
         - "$ref": "#/components/parameters/Id"
       responses:
@@ -630,6 +1690,8 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/Track"
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "404":
           "$ref": "#/components/responses/NotFound"
   /v1/genres:
@@ -671,6 +1733,8 @@ paths:
                     type: array
                     items:
                       "$ref": "#/components/schemas/Named"
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "400":
           "$ref": "#/components/responses/BadRequest"
   "/v1/genres/{id}":
@@ -686,6 +1750,8 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/GenrePage"
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "404":
           "$ref": "#/components/responses/NotFound"
   "/v1/art/albums/{id}":
@@ -726,10 +1792,110 @@ paths:
           "$ref": "#/components/responses/BadRequest"
         "404":
           "$ref": "#/components/responses/NotFound"
+  "/v1/art/covers/{key}":
+    get:
+      operationId: coverArt
+      summary: An image a user supplied for their own plays
+      description: "The cover of a play or of now_playing is this address. Anyone who has it can open it, also after the user turns private. It stops working when the cover is replaced or removed."
+      parameters:
+        - name: key
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Success
+          content:
+            image/jpeg: {}
+            image/png: {}
+            image/webp: {}
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/me/covers/{track}":
+    parameters:
+      - name: track
+        in: path
+        required: true
+        schema:
+          type: integer
+        description: A track id
+    put:
+      operationId: setCover
+      summary: Set the image of a track for your own plays
+      description: "Any token that may scrobble. The body is a JPEG, PNG or WebP image of at most 1 MB. One user's covers hold at most 100 MB together, and 500 images an hour can be new."
+      security:
+        - bearer: []
+      requestBody:
+        required: true
+        content:
+          image/jpeg: {}
+          image/png: {}
+          image/webp: {}
+      responses:
+        "204":
+          description: Done
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "429":
+          description: Too many new covers this hour
+    delete:
+      operationId: removeCover
+      summary: Go back to the usual art for a track
+      description: "Any token that may scrobble. Fine when there was no cover."
+      security:
+        - bearer: []
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
   /1/submit-listens:
     post:
       operationId: submitListens
       summary: ListenBrainz submission
+      security:
+        - listenbrainz: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/Listens"
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Status"
+        "400":
+          description: Error
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ListenBrainzError"
+        "401":
+          description: Error
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/ListenBrainzError"
+  /listenbrainz:
+    post:
+      operationId: submitListensShort
+      summary: ListenBrainz submission, for players that take a whole address
+      description: "The same as /1/submit-listens. Set this as the API URL of Web Scrobbler."
       security:
         - listenbrainz: []
       requestBody:
@@ -808,13 +1974,16 @@ paths:
   /2.0/:
     get:
       operationId: lastfmRead
-      summary: Last.fm auth.getToken and auth.getSession
+      summary: Last.fm sign-in and read methods
+      description: "Reads are free. They share the read limit of /v1; a session key sk lifts it and an app's client_id as api_key raises it. A private user looks like a missing one unless sk is theirs. Biographies and similar items are not in the answers. In JSON, numbers are strings and lists are always arrays."
       parameters:
         - name: method
           in: query
           required: true
           schema:
             type: string
+            enum: ["auth.getToken", "auth.getSession", "user.getInfo", "user.getRecentTracks", "user.getTopArtists", "user.getTopAlbums", "user.getTopTracks", "user.getTopTags", "user.getLovedTracks", "artist.getInfo", "album.getInfo", "track.getInfo", "artist.search", "album.search", "track.search"]
+          description: Not case-sensitive
         - name: api_key
           in: query
           required: true
@@ -825,6 +1994,86 @@ paths:
           required: false
           schema:
             type: string
+        - name: sk
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Session key
+        - name: user
+          in: query
+          required: false
+          schema:
+            type: string
+          description: "For user methods; default the owner of sk"
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 50
+          description: "At most 200 recent tracks, or 1000 of any other list"
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            default: 1
+        - name: from
+          in: query
+          required: false
+          schema:
+            type: integer
+          description: "For user.getRecentTracks: Unix seconds, inclusive"
+        - name: to
+          in: query
+          required: false
+          schema:
+            type: integer
+          description: "For user.getRecentTracks: Unix seconds, exclusive"
+        - name: extended
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: ["0", "1"]
+          description: "For user.getRecentTracks: 1 gives each artist a name and url, and each track loved"
+        - name: period
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: ["overall", "7day", "1month", "3month", "6month", "12month"]
+            default: overall
+          description: For top artists, albums and tracks
+        - name: artist
+          in: query
+          required: false
+          schema:
+            type: string
+          description: For artist, album and track methods
+        - name: album
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: track
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: mbid
+          in: query
+          required: false
+          schema:
+            type: string
+          description: "MusicBrainz artist, release group or recording id, tried before the names"
+        - name: username
+          in: query
+          required: false
+          schema:
+            type: string
+          description: "Adds this user's plays to artist, album and track details"
         - name: format
           in: query
           required: false
@@ -837,6 +2086,8 @@ paths:
           content:
             application/xml: {}
             application/json: {}
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "400":
           description: "Last.fm errors 3, 6, 10 and 29"
         "403":
@@ -845,7 +2096,7 @@ paths:
           description: Last.fm error 16
     post:
       operationId: lastfmCall
-      summary: "Last.fm 2.0 methods; api_sig is not verified"
+      summary: "Last.fm 2.0 methods, the reads of GET included; api_sig is not verified"
       responses:
         "200":
           description: Success
@@ -867,7 +2118,8 @@ paths:
   /api/auth/:
     get:
       operationId: lastfmApprovalPage
-      summary: Where a desktop player sends the browser
+      summary: Where an app sends the browser to sign in
+      description: "Redirects to /connect/lastfm on the website with the token, or with cb and api_key. One of token and cb is required, and token wins."
       parameters:
         - name: api_key
           in: query
@@ -876,9 +2128,16 @@ paths:
             type: string
         - name: token
           in: query
-          required: true
+          required: false
           schema:
             type: string
+          description: A desktop player's token from auth.getToken
+        - name: cb
+          in: query
+          required: false
+          schema:
+            type: string
+          description: "A web app's callback: an http or https address without a user name or fragment"
       responses:
         "302":
           description: Redirect to the website
@@ -926,6 +2185,8 @@ paths:
           content:
             application/json:
               schema: {"type":"object","required":["apps"],"properties":{"apps":{"type":"array","items":{"type":"object","required":["id","client_id","name","redirect_uris","created_at"],"properties":{"id":{"type":"integer"},"client_id":{"type":"string"},"name":{"type":"string"},"redirect_uris":{"type":"array","items":{"type":"string"}},"created_at":{"type":"integer"}}}}}}
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "401":
           "$ref": "#/components/responses/Unauthorized"
         "403":
@@ -982,6 +2243,8 @@ paths:
           content:
             application/json:
               schema: {"type":"object","required":["name","owner"],"properties":{"name":{"type":"string"},"owner":{"type":"string"}}}
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "404":
           "$ref": "#/components/responses/NotFound"
         "429":
@@ -1066,6 +2329,8 @@ paths:
           content:
             application/json:
               schema: {"type":"object","required":["name","owner","scope"],"properties":{"name":{"type":"string"},"owner":{"type":"string"},"scope":{"type":"string","description":"Space separated: scrobble, read:private"}}}
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "401":
           "$ref": "#/components/responses/Unauthorized"
         "403":
@@ -1145,6 +2410,8 @@ paths:
           content:
             application/json:
               schema: {"type":"object","required":["authorizations"],"properties":{"authorizations":{"type":"array","items":{"type":"object","required":["client_id","name","owner","scope","created_at"],"properties":{"client_id":{"type":"string"},"name":{"type":"string"},"owner":{"type":"string"},"scope":{"type":"string","description":"Space separated: scrobble, read:private"},"created_at":{"type":"integer"}}}}}}
+        "304":
+          "$ref": "#/components/responses/NotModified"
         "401":
           "$ref": "#/components/responses/Unauthorized"
         "403":
@@ -1250,8 +2517,27 @@ components:
         application/json:
           schema:
             "$ref": "#/components/schemas/Error"
+    Conflict:
+      description: Conflict
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/Error"
+    TooLarge:
+      description: Content Too Large
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/Error"
+    NotModified:
+      description: The answer still has the ETag sent as If-None-Match
     RateLimited:
       description: Rate Limited
+      headers:
+        Retry-After:
+          description: Seconds to wait. Refused reads, streams, exports and uploads have it.
+          schema:
+            type: integer
       content:
         application/json:
           schema:
@@ -1267,7 +2553,7 @@ components:
           properties:
             code:
               type: string
-              enum: ["invalid_request", "unauthorized", "forbidden", "not_found", "username_taken", "rate_limited", "internal"]
+              enum: ["invalid_request", "unauthorized", "forbidden", "not_found", "username_taken", "conflict", "too_large", "rate_limited", "internal"]
             message:
               type: string
     ListenBrainzError:
@@ -1290,10 +2576,18 @@ components:
           description: "8 to 128 bytes"
     User:
       type: object
-      required: ["username", "is_private", "created_at"]
+      required: ["username", "display_name", "avatar", "banner", "is_private", "created_at"]
       properties:
         username:
           type: string
+        display_name:
+          type: ["string", "null"]
+        avatar:
+          type: ["string", "null"]
+          description: "Path of the image on this server"
+        banner:
+          type: ["string", "null"]
+          description: "Path of the image on this server"
         is_private:
           type: boolean
         created_at:
@@ -1319,6 +2613,73 @@ components:
           type: ["string", "null"]
         created_at:
           type: integer
+    PlayChanges:
+      type: object
+      properties:
+        artist:
+          type: string
+        title:
+          type: string
+        album:
+          type: string
+          description: "Empty for none"
+        album_artist:
+          type: string
+    Name:
+      type: object
+      required: ["artist"]
+      properties:
+        artist:
+          type: string
+        title:
+          type: string
+          description: "Of the album or track; empty or absent for an artist"
+    CorrectionRequest:
+      type: object
+      required: ["kind", "from", "to"]
+      properties:
+        kind:
+          type: string
+          enum: ["artists", "albums", "tracks"]
+        from:
+          "$ref": "#/components/schemas/Name"
+        to:
+          "$ref": "#/components/schemas/Name"
+    Correction:
+      type: object
+      required: ["id", "kind", "from", "to"]
+      properties:
+        id:
+          type: integer
+        kind:
+          type: string
+          enum: ["artists", "albums", "tracks"]
+        from:
+          "$ref": "#/components/schemas/Name"
+        to:
+          "$ref": "#/components/schemas/Name"
+    Import:
+      type: object
+      required: ["id", "created_at", "finished_at", "total", "accepted", "duplicates", "ignored"]
+      properties:
+        id:
+          type: integer
+        created_at:
+          type: integer
+        finished_at:
+          type: ["integer", "null"]
+          description: "Null while the worker is not done"
+        total:
+          type: integer
+          description: "Entries in the file"
+        accepted:
+          type: integer
+        duplicates:
+          type: integer
+          description: "Plays that were there already"
+        ignored:
+          type: integer
+          description: "Entries that cannot be used, such as podcasts, plays under 30 seconds and private sessions"
     Submission:
       type: object
       required: ["artist", "title", "listened_at"]
@@ -1342,6 +2703,9 @@ components:
           type: ["integer", "null"]
         client:
           type: ["string", "null"]
+        cover:
+          type: ["string", "null"]
+          description: "A base64 JPEG, PNG or WebP image of at most 1 MB, shown on the user's own plays of this track. A request holds at most 2 MB."
     NowPlayingSubmission:
       type: object
       required: ["artist", "title"]
@@ -1360,9 +2724,12 @@ components:
           type: ["integer", "null"]
         client:
           type: ["string", "null"]
+        cover:
+          type: ["string", "null"]
+          description: "A base64 JPEG, PNG or WebP image of at most 1 MB, shown on the user's own plays of this track. A request holds at most 2 MB. One that cannot be used is ignored."
     BatchResult:
       type: object
-      required: ["accepted", "duplicates", "ignored", "results"]
+      required: ["accepted", "duplicates", "ignored", "results", "covers_refused"]
       properties:
         accepted:
           type: integer
@@ -1375,6 +2742,9 @@ components:
           items:
             type: string
             enum: ["accepted", "duplicate", "too_short", "bad_artist", "bad_track", "too_old", "too_new"]
+        covers_refused:
+          type: integer
+          description: "Covers that were no usable image, did not fit, or came after the first 50 of the request. Their plays are stored all the same."
     Named:
       type: object
       required: ["id", "name"]
@@ -1393,7 +2763,7 @@ components:
           type: string
     Scrobble:
       type: object
-      required: ["id", "listened_at", "artist", "track", "album", "client", "source"]
+      required: ["id", "listened_at", "artist", "track", "album", "client", "source", "cover"]
       properties:
         id:
           type: integer
@@ -1402,7 +2772,7 @@ components:
         artist:
           "$ref": "#/components/schemas/Named"
         track:
-          "$ref": "#/components/schemas/Titled"
+          {"type":"object","required":["id","title","loved"],"properties":{"id":{"type":"integer"},"title":{"type":"string"},"loved":{"type":"boolean","description":"Whether this user loves the track"}}}
         album:
           oneOf:
             - "$ref": "#/components/schemas/Titled"
@@ -1411,7 +2781,10 @@ components:
           type: ["string", "null"]
         source:
           type: string
-          enum: ["native", "listenbrainz", "lastfm"]
+          enum: ["native", "listenbrainz", "lastfm", "import"]
+        cover:
+          type: ["string", "null"]
+          description: "Path of the image this user supplied for the track"
     History:
       type: object
       required: ["scrobbles", "next"]
@@ -1425,7 +2798,7 @@ components:
           description: Pass as before for the next page
     NowPlaying:
       type: object
-      required: ["artist", "track", "album", "client", "started_at"]
+      required: ["artist", "track", "album", "client", "started_at", "cover"]
       properties:
         artist:
           "$ref": "#/components/schemas/Named"
@@ -1439,6 +2812,9 @@ components:
           type: ["string", "null"]
         started_at:
           type: integer
+        cover:
+          type: ["string", "null"]
+          description: "Path of the image this user supplied for the track"
     Totals:
       type: object
       required: ["plays", "listening_ms", "unknown_duration_plays"]
@@ -1451,10 +2827,21 @@ components:
           type: integer
     Profile:
       type: object
-      required: ["username", "created_at", "plays", "listening_ms", "unknown_duration_plays", "now_playing"]
+      required: ["username", "display_name", "avatar", "banner", "about", "created_at", "plays", "listening_ms", "unknown_duration_plays", "now_playing"]
       properties:
         username:
           type: string
+        display_name:
+          type: ["string", "null"]
+        avatar:
+          type: ["string", "null"]
+          description: "Path of the image on this server"
+        banner:
+          type: ["string", "null"]
+          description: "Path of the image on this server"
+        about:
+          type: ["string", "null"]
+          description: "Markdown and HTML exactly as the user typed it. Sanitize it before showing it as HTML."
         created_at:
           type: integer
         plays:
@@ -1491,6 +2878,74 @@ components:
           type: integer
         current_streak_days:
           type: integer
+    ChartItem:
+      type: object
+      required: ["id", "name", "plays", "listeners"]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        artist:
+          type: string
+          description: "Left out for artists"
+        plays:
+          type: integer
+        listeners:
+          type: integer
+    ItemPlays:
+      type: object
+      required: ["id", "name", "plays", "listeners"]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        plays:
+          type: integer
+        listeners:
+          type: integer
+    AlbumTrack:
+      type: object
+      required: ["id", "title", "artist", "duration_ms", "plays", "listeners"]
+      properties:
+        id:
+          type: integer
+        title:
+          type: string
+        artist:
+          type: object
+          required: ["id", "name"]
+          properties:
+            id:
+              type: integer
+            name:
+              type: string
+        duration_ms:
+          type: ["integer", "null"]
+        plays:
+          type: integer
+        listeners:
+          type: integer
+    Listeners:
+      type: object
+      required: ["items"]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: ["username", "display_name", "avatar", "plays"]
+            properties:
+              username:
+                type: string
+              display_name:
+                type: ["string", "null"]
+              avatar:
+                type: ["string", "null"]
+                description: "Path of the image on this server"
+              plays:
+                type: integer
     TopItem:
       type: object
       required: ["name", "plays", "listening_ms", "unknown_duration_plays"]
@@ -1532,9 +2987,10 @@ components:
           type: string
         votes:
           type: integer
+    You: {"type":["object","null"],"description":"The caller's own history with the item. Null without a token that may read it.","required":["plays","first_at","last_at","loved"],"properties":{"plays":{"type":"integer"},"first_at":{"type":["integer","null"]},"last_at":{"type":["integer","null"]},"loved":{"type":"boolean"}}}
     Artist:
       type: object
-      required: ["id", "name", "mbid", "country", "genres", "plays", "listeners"]
+      required: ["id", "name", "mbid", "country", "genres", "plays", "listeners", "you"]
       properties:
         id:
           type: integer
@@ -1552,9 +3008,11 @@ components:
           type: integer
         listeners:
           type: integer
+        you:
+          "$ref": "#/components/schemas/You"
     Album:
       type: object
-      required: ["id", "title", "artist", "mbid", "release_year", "genres", "plays", "listeners"]
+      required: ["id", "title", "artist", "mbid", "release_year", "genres", "plays", "listeners", "you"]
       properties:
         id:
           type: integer
@@ -1574,9 +3032,11 @@ components:
           type: integer
         listeners:
           type: integer
+        you:
+          "$ref": "#/components/schemas/You"
     Track:
       type: object
-      required: ["id", "title", "artist", "mbid", "duration_ms", "release_year", "genres", "plays", "listeners"]
+      required: ["id", "title", "artist", "mbid", "duration_ms", "release_year", "genres", "plays", "listeners", "you"]
       properties:
         id:
           type: integer
@@ -1598,12 +3058,41 @@ components:
           type: integer
         listeners:
           type: integer
+        you:
+          "$ref": "#/components/schemas/You"
+    Shout:
+      type: object
+      required: ["id", "author", "body", "created_at"]
+      properties:
+        id:
+          type: integer
+        author:
+          type: object
+          required: ["username", "display_name", "avatar"]
+          properties:
+            username:
+              type: string
+            display_name:
+              type: ["string", "null"]
+            avatar:
+              type: ["string", "null"]
+              description: "Path of the image on this server"
+        body:
+          type: string
+          description: Plain text
+        created_at:
+          type: integer
     Neighbour:
       type: object
-      required: ["username", "shared_taste", "shared_artists", "shared_genres"]
+      required: ["username", "display_name", "avatar", "shared_taste", "shared_artists", "shared_genres"]
       properties:
         username:
           type: string
+        display_name:
+          type: ["string", "null"]
+        avatar:
+          type: ["string", "null"]
+          description: "Path of the image on this server"
         shared_taste:
           type: number
         shared_artists:
@@ -1723,7 +3212,8 @@ components:
       properties:
         method:
           type: string
-          enum: ["auth.getToken", "auth.getSession", "auth.getMobileSession", "track.updateNowPlaying", "track.scrobble"]
+          enum: ["auth.getToken", "auth.getSession", "auth.getMobileSession", "track.updateNowPlaying", "track.removeNowPlaying", "track.scrobble", "track.love", "track.unlove", "user.getInfo", "user.getRecentTracks", "user.getTopArtists", "user.getTopAlbums", "user.getTopTracks", "user.getTopTags", "user.getLovedTracks", "artist.getInfo", "album.getInfo", "track.getInfo", "artist.search", "album.search", "track.search"]
+          description: Reads take the parameters of GET
         api_key:
           type: string
         api_sig:

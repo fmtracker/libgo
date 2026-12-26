@@ -38,7 +38,8 @@ var spec []byte
 
 // uncovered lists the operations the client leaves out, with the reason.
 var uncovered = map[string]string{
-	"lastfmRead": "lastfmCall has the same methods and keeps tokens out of URLs",
+	"lastfmRead":         "lastfmCall has the same methods and keeps tokens out of URLs",
+	"submitListensShort": "the same as submitListens, for players that take a whole address",
 }
 
 // unsent lists parameters and body properties the client never sends, with the reason.
@@ -58,6 +59,8 @@ var (
 	codeFlow = fmtracker.NewAuthCodeFlow("https://app.example.com/callback", scopes...)
 	callback = url.Values{"code": {"code"}, "state": {codeFlow.State}}
 	fmTrack  = fmtracker.LastfmTrack{Artist: "a", Track: "t", Album: "l", AlbumArtist: "b", Duration: time.Minute}
+	png      = []byte("\x89PNG\r\n\x1a\n") // enough to tell the type
+	lookup   = fmtracker.Lookup{Artist: "a", Title: "t", MBID: "m"}
 )
 
 // operations calls the client for each operation in the document, with every parameter set. It
@@ -72,7 +75,17 @@ var operations = map[string]func(context.Context, *fmtracker.Client) (any, error
 	"logout": func(ctx context.Context, c *fmtracker.Client) (any, error) { return nil, c.Logout(ctx) },
 	"getMe":  func(ctx context.Context, c *fmtracker.Client) (any, error) { return c.Me(ctx) },
 	"updateMe": func(ctx context.Context, c *fmtracker.Client) (any, error) {
-		return c.SetPrivate(ctx, false)
+		return c.UpdateMe(ctx, fmtracker.AccountChanges{
+			IsPrivate: new(false), Username: new("alice2"), DisplayName: new("Alice"), About: new("hi"),
+		})
+	},
+	"setAvatar":    func(ctx context.Context, c *fmtracker.Client) (any, error) { return nil, c.SetAvatar(ctx, png) },
+	"removeAvatar": func(ctx context.Context, c *fmtracker.Client) (any, error) { return nil, c.RemoveAvatar(ctx) },
+	"setBanner":    func(ctx context.Context, c *fmtracker.Client) (any, error) { return nil, c.SetBanner(ctx, png) },
+	"removeBanner": func(ctx context.Context, c *fmtracker.Client) (any, error) { return nil, c.RemoveBanner(ctx) },
+	"authorizeLastfmCallback": func(ctx context.Context, c *fmtracker.Client) (any, error) {
+		redirect, err := c.ApproveLastfmCallback(ctx, "https://app.example.com/callback", "key")
+		return map[string]any{"redirect_to": redirect}, err
 	},
 	"deleteMe": func(ctx context.Context, c *fmtracker.Client) (any, error) {
 		return nil, c.DeleteMe(ctx, "hunter22")
@@ -95,25 +108,87 @@ var operations = map[string]func(context.Context, *fmtracker.Client) (any, error
 	"submitScrobbles": func(ctx context.Context, c *fmtracker.Client) (any, error) {
 		return c.SubmitScrobbles(ctx, fmtracker.Submission{
 			Artist: "a", Title: "t", Album: "l", AlbumArtist: "b", RecordingMBID: "m",
-			ListenedAt: when, Duration: length, Played: length, Client: "c",
+			ListenedAt: when, Duration: length, Played: length, Client: "c", Cover: png,
 		}, fmtracker.Submission{Artist: "a", Title: "t", ListenedAt: when})
 	},
 	"deleteScrobble": func(ctx context.Context, c *fmtracker.Client) (any, error) {
 		return nil, c.DeleteScrobble(ctx, 1)
 	},
+	"deleteScrobbles": func(ctx context.Context, c *fmtracker.Client) (any, error) {
+		deleted, err := c.DeleteScrobbles(ctx, fmtracker.ScrobbleFilter{
+			IDs: []int64{1, 2}, Artist: 3, Album: 4, Track: 5, From: within.From, To: within.To, Source: fmtracker.SourceImport,
+		})
+		return map[string]any{"deleted": deleted}, err
+	},
+	"editScrobble": func(ctx context.Context, c *fmtracker.Client) (any, error) {
+		return nil, c.EditScrobble(ctx, 1, fmtracker.PlayChanges{
+			Artist: new("a"), Title: new("t"), Album: new(""), AlbumArtist: new("b"),
+		})
+	},
 	"setNowPlaying": func(ctx context.Context, c *fmtracker.Client) (any, error) {
 		return nil, c.SetNowPlaying(ctx, fmtracker.NowPlayingSubmission{
-			Artist: "a", Title: "t", Album: "l", AlbumArtist: "b", RecordingMBID: "m", Duration: length, Client: "c",
+			Artist: "a", Title: "t", Album: "l", AlbumArtist: "b", RecordingMBID: "m", Duration: length, Client: "c", Cover: png,
 		})
 	},
 	"clearNowPlaying": func(ctx context.Context, c *fmtracker.Client) (any, error) {
 		return nil, c.ClearNowPlaying(ctx)
 	},
 	"history": func(ctx context.Context, c *fmtracker.Client) (any, error) {
-		return c.History(ctx, "alice", fmtracker.HistoryOptions{Limit: 200, Before: "1_2"})
+		return c.History(ctx, "alice", fmtracker.HistoryOptions{Limit: 200, Before: "1_2", From: within.From, To: within.To})
 	},
+	"addCorrection": func(ctx context.Context, c *fmtracker.Client) (any, error) {
+		return c.AddCorrection(ctx, fmtracker.KindTracks, fmtracker.Name{Artist: "a", Title: "t"}, fmtracker.Name{Artist: "b", Title: "u"})
+	},
+	"listCorrections": func(ctx context.Context, c *fmtracker.Client) (any, error) {
+		corrections, err := c.Corrections(ctx)
+		return map[string]any{"corrections": corrections}, err
+	},
+	"deleteCorrection": func(ctx context.Context, c *fmtracker.Client) (any, error) {
+		return nil, c.DeleteCorrection(ctx, 1)
+	},
+	"exportAll": func(ctx context.Context, c *fmtracker.Client) (any, error) { return nil, c.Export(ctx, io.Discard) },
+	"startImport": func(ctx context.Context, c *fmtracker.Client) (any, error) {
+		return c.StartImport(ctx, []byte(`{"artist":"a","title":"t","listened_at":1}`))
+	},
+	"listImports": func(ctx context.Context, c *fmtracker.Client) (any, error) {
+		imports, err := c.Imports(ctx)
+		return map[string]any{"imports": imports}, err
+	},
+	"getImport":  func(ctx context.Context, c *fmtracker.Client) (any, error) { return c.Import(ctx, 1) },
+	"stopImport": func(ctx context.Context, c *fmtracker.Client) (any, error) { return nil, c.StopImport(ctx, 1) },
 
 	"getProfile": func(ctx context.Context, c *fmtracker.Client) (any, error) { return c.Profile(ctx, "alice") },
+	"streamNowPlaying": func(ctx context.Context, c *fmtracker.Client) (any, error) {
+		var events []*fmtracker.NowPlaying
+		for now, err := range c.WatchNowPlaying(ctx, "alice") {
+			if err != nil {
+				return nil, err
+			}
+			events = append(events, now)
+		}
+		if len(events) != 2 || events[0] != nil || events[1].Track.Title != "t" {
+			return nil, fmt.Errorf("events = %v", events)
+		}
+		return nil, nil
+	},
+	"searchUsers": func(ctx context.Context, c *fmtracker.Client) (any, error) {
+		users, err := c.SearchUsers(ctx, fmtracker.UsersOptions{Prefix: "al", Limit: 50})
+		return map[string]any{"users": users}, err
+	},
+	"listShouts": func(ctx context.Context, c *fmtracker.Client) (any, error) {
+		return c.Shouts(ctx, "alice", fmtracker.ShoutsOptions{Limit: 100, Before: 9})
+	},
+	"shout":       func(ctx context.Context, c *fmtracker.Client) (any, error) { return c.Shout(ctx, "alice", "hi") },
+	"deleteShout": func(ctx context.Context, c *fmtracker.Client) (any, error) { return nil, c.DeleteShout(ctx, 1) },
+	"listLoves": func(ctx context.Context, c *fmtracker.Client) (any, error) {
+		return c.Loves(ctx, "alice", fmtracker.KindAlbums, fmtracker.LovesOptions{Limit: 200, Before: "1_2"})
+	},
+	"love": func(ctx context.Context, c *fmtracker.Client) (any, error) {
+		return nil, c.Love(ctx, fmtracker.KindArtists, 1)
+	},
+	"unlove": func(ctx context.Context, c *fmtracker.Client) (any, error) {
+		return nil, c.Unlove(ctx, fmtracker.KindTracks, 1)
+	},
 	"summary": func(ctx context.Context, c *fmtracker.Client) (any, error) {
 		return c.Summary(ctx, "alice", within)
 	},
@@ -130,10 +205,31 @@ var operations = map[string]func(context.Context, *fmtracker.Client) (any, error
 		return c.Recommendations(ctx, fmtracker.RecommendTracks, fmtracker.RecommendationsOptions{Limit: 100})
 	},
 
-	"getArtist": func(ctx context.Context, c *fmtracker.Client) (any, error) { return c.Artist(ctx, 1) },
-	"getAlbum":  func(ctx context.Context, c *fmtracker.Client) (any, error) { return c.Album(ctx, 1) },
-	"getTrack":  func(ctx context.Context, c *fmtracker.Client) (any, error) { return c.Track(ctx, 1) },
-	"getGenre":  func(ctx context.Context, c *fmtracker.Client) (any, error) { return c.Genre(ctx, 1) },
+	"getArtist":  func(ctx context.Context, c *fmtracker.Client) (any, error) { return c.Artist(ctx, 1) },
+	"getAlbum":   func(ctx context.Context, c *fmtracker.Client) (any, error) { return c.Album(ctx, 1) },
+	"getTrack":   func(ctx context.Context, c *fmtracker.Client) (any, error) { return c.Track(ctx, 1) },
+	"findArtist": func(ctx context.Context, c *fmtracker.Client) (any, error) { return c.FindArtist(ctx, lookup) },
+	"findAlbum":  func(ctx context.Context, c *fmtracker.Client) (any, error) { return c.FindAlbum(ctx, lookup) },
+	"findTrack":  func(ctx context.Context, c *fmtracker.Client) (any, error) { return c.FindTrack(ctx, lookup) },
+	"artistTop": func(ctx context.Context, c *fmtracker.Client) (any, error) {
+		items, err := c.ArtistTop(ctx, 1, fmtracker.KindAlbums, fmtracker.ArtistTopOptions{Limit: 200, Offset: 1})
+		return map[string]any{"items": items}, err
+	},
+	"albumTracks": func(ctx context.Context, c *fmtracker.Client) (any, error) {
+		items, err := c.AlbumTracks(ctx, 1)
+		return map[string]any{"items": items}, err
+	},
+	"artistListeners": listeners(fmtracker.KindArtists),
+	"albumListeners":  listeners(fmtracker.KindAlbums),
+	"trackListeners":  listeners(fmtracker.KindTracks),
+	"search": func(ctx context.Context, c *fmtracker.Client) (any, error) {
+		return c.Search(ctx, "q", fmtracker.SearchOptions{Kind: fmtracker.KindTracks, Artist: "a", Limit: 50})
+	},
+	"chart": func(ctx context.Context, c *fmtracker.Client) (any, error) {
+		items, err := c.Chart(ctx, fmtracker.KindTracks, fmtracker.ChartOptions{Days: 30, Limit: 100, Offset: 1})
+		return map[string]any{"items": items}, err
+	},
+	"getGenre": func(ctx context.Context, c *fmtracker.Client) (any, error) { return c.Genre(ctx, 1) },
 	"listGenres": func(ctx context.Context, c *fmtracker.Client) (any, error) {
 		genres, err := c.Genres(ctx, fmtracker.GenresOptions{Query: "hop", Limit: 200, Offset: 1})
 		return map[string]any{"genres": genres}, err
@@ -146,6 +242,12 @@ var operations = map[string]func(context.Context, *fmtracker.Client) (any, error
 		_, err := c.ArtistArt(ctx, 1, fmtracker.ArtSmall)
 		return nil, err
 	},
+	"coverArt": func(ctx context.Context, c *fmtracker.Client) (any, error) {
+		_, err := c.Image(ctx, "/v1/art/covers/k")
+		return nil, err
+	},
+	"setCover":    func(ctx context.Context, c *fmtracker.Client) (any, error) { return nil, c.SetCover(ctx, 1, png) },
+	"removeCover": func(ctx context.Context, c *fmtracker.Client) (any, error) { return nil, c.RemoveCover(ctx, 1) },
 
 	"listApps": func(ctx context.Context, c *fmtracker.Client) (any, error) {
 		apps, err := c.Apps(ctx)
@@ -219,11 +321,23 @@ var operations = map[string]func(context.Context, *fmtracker.Client) (any, error
 		if _, err := lastfm.UpdateNowPlaying(ctx, "sk", fmTrack); err != nil {
 			return nil, err
 		}
+		if err := lastfm.RemoveNowPlaying(ctx, "sk"); err != nil {
+			return nil, err
+		}
+		if err := lastfm.Love(ctx, "sk", "a", "t"); err != nil {
+			return nil, err
+		}
+		if err := lastfm.Unlove(ctx, "sk", "a", "t"); err != nil {
+			return nil, err
+		}
 		_, err := lastfm.Scrobble(ctx, "sk", fmtracker.LastfmScrobble{LastfmTrack: fmTrack, Timestamp: when.Time})
 		return nil, err
 	},
 	"lastfmApprovalPage": func(ctx context.Context, c *fmtracker.Client) (any, error) {
-		return nil, browse(ctx, c.Lastfm("key").ApprovalURL("token"))
+		if err := browse(ctx, c.Lastfm("key").ApprovalURL("token")); err != nil {
+			return nil, err
+		}
+		return nil, browse(ctx, c.Lastfm("key").CallbackURL("https://app.example.com/callback"))
 	},
 
 	"healthz": func(ctx context.Context, c *fmtracker.Client) (any, error) { return discarded{}, c.Health(ctx) },
@@ -233,10 +347,20 @@ var operations = map[string]func(context.Context, *fmtracker.Client) (any, error
 	},
 }
 
+func listeners(kind fmtracker.Kind) func(context.Context, *fmtracker.Client) (any, error) {
+	return func(ctx context.Context, c *fmtracker.Client) (any, error) {
+		items, err := c.Listeners(ctx, kind, 1, fmtracker.ListenersOptions{Limit: 50})
+		return map[string]any{"items": items}, err
+	}
+}
+
 // bodies are responses the document gives no schema for.
 var bodies = map[string]string{
 	"lastfmCall": `{"token":"t","session":{"name":"alice","key":"sk"},"nowplaying":{"ignoredMessage":{"code":"0"}},
 		"scrobbles":{"@attr":{"accepted":1,"ignored":0},"scrobble":{"ignoredMessage":{"code":"0"}}}}`,
+	"streamNowPlaying": ": a comment\n\nevent: now_playing\ndata: null\n\n" +
+		`event: now_playing` + "\n" + `data: {"artist":{"id":1,"name":"a"},"track":{"id":2,"title":"t"},` +
+		`"album":null,"client":null,"started_at":1,"cover":null}` + "\n\n",
 }
 
 // browse follows a link the way a browser would, up to the first redirect.
@@ -300,7 +424,7 @@ func allowReserved(operation *v3.Operation) {
 
 func TestEveryOperationIsCovered(t *testing.T) {
 	_, endpoints := load(t)
-	if len(endpoints) < 51 {
+	if len(endpoints) < 88 {
 		t.Errorf("found only %d operations in the document", len(endpoints))
 	}
 	for id, endpoint := range endpoints {
@@ -387,7 +511,9 @@ func sendable(operation *v3.Operation) []string {
 	}
 	if operation.RequestBody != nil {
 		for media := range operation.RequestBody.Content.ValuesFromOldest() {
-			names = append(names, properties("", media.Schema.Schema())...)
+			if media.Schema != nil { // images have none
+				names = append(names, properties("", media.Schema.Schema())...)
+			}
 		}
 	}
 	return names

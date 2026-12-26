@@ -66,10 +66,12 @@ func TestScrobbleCallsWithoutAResult(t *testing.T) {
 func TestHistory(t *testing.T) {
 	client, last := serve(t, http.StatusOK, `{"scrobbles":[
 		{"id":9,"listened_at":1766534400,"artist":{"id":1,"name":"Portishead"},"track":{"id":2,"title":"Roads"},
-		 "album":{"id":3,"title":"Dummy"},"client":"mpd","source":"listenbrainz"},
-		{"id":8,"listened_at":1766534400,"artist":{"id":1,"name":"Portishead"},"track":{"id":2,"title":"Roads"},
-		 "album":null,"client":null,"source":"native"}],"next":"1766534400000000_8"}`)
-	portishead, roads := fmtracker.Named{ID: 1, Name: "Portishead"}, fmtracker.Titled{ID: 2, Title: "Roads"}
+		 "album":{"id":3,"title":"Dummy"},"client":"mpd","source":"listenbrainz","cover":null},
+		{"id":8,"listened_at":1766534400,"artist":{"id":1,"name":"Portishead"},"track":{"id":2,"title":"Roads","loved":true},
+		 "album":null,"client":null,"source":"import","cover":"/v1/art/covers/k"}],"next":"1766534400000000_8"}`)
+	portishead, roads := fmtracker.Named{ID: 1, Name: "Portishead"}, fmtracker.ScrobbleTrack{Titled: fmtracker.Titled{ID: 2, Title: "Roads"}}
+	loved := roads
+	loved.Loved = true
 
 	got, err := client.History(t.Context(), "alice", fmtracker.HistoryOptions{Limit: 2, Before: "5_4"})
 	equal(t, got, &fmtracker.History{
@@ -78,11 +80,17 @@ func TestHistory(t *testing.T) {
 				ID: 9, ListenedAt: christmasEve, Artist: portishead, Track: roads,
 				Album: &fmtracker.Titled{ID: 3, Title: "Dummy"}, Client: "mpd", Source: fmtracker.SourceListenBrainz,
 			},
-			{ID: 8, ListenedAt: christmasEve, Artist: portishead, Track: roads, Source: fmtracker.SourceNative},
+			{ID: 8, ListenedAt: christmasEve, Artist: portishead, Track: loved, Source: fmtracker.SourceImport, Cover: "/v1/art/covers/k"},
 		},
 		Next: "1766534400000000_8",
 	}, err)
 	last.check(t, http.MethodGet, "/v1/users/alice/scrobbles?before=5_4&limit=2", "")
+
+	_, err = client.History(t.Context(), "alice", fmtracker.HistoryOptions{From: time.Unix(10, 0), To: time.Unix(20, 0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	last.check(t, http.MethodGet, "/v1/users/alice/scrobbles?from=10&to=20", "")
 
 	// The defaults are the server's to choose.
 	if _, err := client.History(t.Context(), "alice", fmtracker.HistoryOptions{}); err != nil {

@@ -7,9 +7,24 @@ import (
 
 // User is an account as its owner sees it.
 type User struct {
-	Username  string    `json:"username"`
-	IsPrivate bool      `json:"is_private"`
-	CreatedAt Timestamp `json:"created_at"`
+	Username    string    `json:"username"`
+	DisplayName string    `json:"display_name,omitempty"` // empty if none
+	Avatar      string    `json:"avatar,omitempty"`       // a path for [Client.Image]; empty if none
+	Banner      string    `json:"banner,omitempty"`       // a path for [Client.Image]; empty if none
+	IsPrivate   bool      `json:"is_private"`
+	CreatedAt   Timestamp `json:"created_at"`
+}
+
+// AccountChanges are what [Client.UpdateMe] changes. Nil fields stay as they are.
+type AccountChanges struct {
+	IsPrivate *bool `json:"is_private,omitempty"`
+	// Username is 2 to 32 letters, digits, _ or -. It can change 5 times a day, and the old one is
+	// free for anyone at once.
+	Username    *string `json:"username,omitempty"`
+	DisplayName *string `json:"display_name,omitempty"` // up to 50 characters; empty removes it
+	// About is the text of the profile, up to 10000 characters; empty removes it. The server keeps
+	// it as typed, Markdown and HTML included.
+	About *string `json:"about,omitempty"`
 }
 
 // Session is a signed-in user. Its token may do everything the user may.
@@ -62,16 +77,43 @@ func (c *Client) Logout(ctx context.Context) error {
 	return c.exec(ctx, http.MethodPost, "/v1/auth/logout", nil)
 }
 
-// Me returns the account the client's session or app token belongs to.
+// Me returns the account the client's token belongs to. Any kind of token may ask, so a player can
+// check the one it was given.
 func (c *Client) Me(ctx context.Context) (*User, error) {
 	return call[User](ctx, c, http.MethodGet, "/v1/me", nil, nil)
 }
 
+// UpdateMe changes the account. At least one change is needed. It needs a session token, and the
+// error is [ErrUsernameTaken] when the new username is in use, or [ErrRateLimited] when it changed
+// too often.
+func (c *Client) UpdateMe(ctx context.Context, changes AccountChanges) (*User, error) {
+	return call[User](ctx, c, http.MethodPatch, "/v1/me", nil, changes)
+}
+
 // SetPrivate hides the profile from everyone else, or shows it again. It needs a session token.
 func (c *Client) SetPrivate(ctx context.Context, private bool) (*User, error) {
-	return call[User](ctx, c, http.MethodPatch, "/v1/me", nil, struct {
-		IsPrivate bool `json:"is_private"`
-	}{private})
+	return c.UpdateMe(ctx, AccountChanges{IsPrivate: &private})
+}
+
+// SetAvatar sets the user's picture: a JPEG, PNG or WebP image of at most 1 MB. 60 new pictures an
+// hour are allowed. It needs a session token.
+func (c *Client) SetAvatar(ctx context.Context, image []byte) error {
+	return c.sendImage(ctx, "/v1/me/avatar", image)
+}
+
+// RemoveAvatar removes the user's picture, if there is one. It needs a session token.
+func (c *Client) RemoveAvatar(ctx context.Context) error {
+	return c.exec(ctx, http.MethodDelete, "/v1/me/avatar", nil)
+}
+
+// SetBanner sets the image across the top of the profile, as [Client.SetAvatar] does the picture.
+func (c *Client) SetBanner(ctx context.Context, image []byte) error {
+	return c.sendImage(ctx, "/v1/me/banner", image)
+}
+
+// RemoveBanner removes the banner, if there is one. It needs a session token.
+func (c *Client) RemoveBanner(ctx context.Context) error {
+	return c.exec(ctx, http.MethodDelete, "/v1/me/banner", nil)
 }
 
 // DeleteMe deletes the account and all its data. It needs a session token, and the error is
@@ -82,8 +124,9 @@ func (c *Client) DeleteMe(ctx context.Context, password string) error {
 	}{password})
 }
 
-// ChangePassword changes the password and ends the user's other sessions. It needs a session token,
-// and the error is [ErrForbidden] when the current password is wrong.
+// ChangePassword changes the password. Every other token of the user stops working, so players and
+// apps have to sign in again; the client's own session stays. It needs a session token, and the
+// error is [ErrForbidden] when the current password is wrong.
 func (c *Client) ChangePassword(ctx context.Context, current, replacement string) error {
 	return c.exec(ctx, http.MethodPost, "/v1/me/password", struct {
 		Current string `json:"current_password"`
@@ -120,4 +163,21 @@ func (c *Client) ApproveLastfm(ctx context.Context, requestToken string) error {
 	return c.exec(ctx, http.MethodPost, "/v1/me/lastfm/approve", struct {
 		Token string `json:"token"`
 	}{requestToken})
+}
+
+// ApproveLastfmCallback is for the website's Last.fm page, when it gets a callback and an API key
+// from [Lastfm.CallbackURL]. It lets that web app sign in as the user, and returns where to send the
+// browser. Anyone can ask for any callback, so show its host to the user first, with a warning when
+// it is plain http. It needs a session token.
+func (c *Client) ApproveLastfmCallback(ctx context.Context, callback, apiKey string) (redirectTo string, err error) {
+	approved, err := call[struct {
+		RedirectTo string `json:"redirect_to"`
+	}](ctx, c, http.MethodPost, "/v1/me/lastfm/authorize", nil, struct {
+		Callback string `json:"callback"`
+		APIKey   string `json:"api_key"`
+	}{callback, apiKey})
+	if err != nil {
+		return "", err
+	}
+	return approved.RedirectTo, nil
 }
