@@ -38,10 +38,24 @@ func TestFemmeProfiles(t *testing.T) {
 	_, err = alice.UpdateMe(ctx, fmtracker.AccountChanges{Username: &bobName})
 	fails(t, err, fmtracker.ErrUsernameTaken)
 
+	user, err = alice.UpdateMe(ctx, fmtracker.AccountChanges{
+		Accent: new("#FFB454"), Country: new("SE"),
+		Widget: &fmtracker.WidgetChanges{Visualizer: new(fmtracker.VisualizerRings), Cover: new(false)},
+	})
+	ok(t, err)
+	if user.Country != "SE" || user.Widget.Visualizer != fmtracker.VisualizerRings || user.Widget.Cover ||
+		user.Widget.Visibility != fmtracker.VisibleToEveryone || user.IsAdmin || user.Role != "" {
+		t.Errorf("UpdateMe = %+v", user)
+	}
+
 	ok(t, alice.SetAvatar(ctx, picture(t)))
 	ok(t, alice.SetBanner(ctx, picture(t)))
 	profile, err := bob.Profile(ctx, renamed)
 	ok(t, err)
+	if !strings.EqualFold(profile.AccentColor, "#ffb454") || profile.Country != "SE" || profile.Widget.Visualizer != fmtracker.VisualizerRings ||
+		profile.You == nil || profile.You.Follows || profile.LastPlayed != nil {
+		t.Errorf("Profile = %+v", profile)
+	}
 	if profile.About != "*hi*" || profile.DisplayName != "Alice" || profile.Avatar == "" || profile.Banner == "" {
 		t.Fatalf("Profile = %+v", profile)
 	}
