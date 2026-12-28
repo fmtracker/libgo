@@ -7,13 +7,30 @@ import (
 
 // User is an account as its owner sees it.
 type User struct {
-	Username    string    `json:"username"`
-	DisplayName string    `json:"display_name,omitempty"` // empty if none
-	Avatar      string    `json:"avatar,omitempty"`       // a path for [Client.Image]; empty if none
-	Banner      string    `json:"banner,omitempty"`       // a path for [Client.Image]; empty if none
-	IsPrivate   bool      `json:"is_private"`
-	CreatedAt   Timestamp `json:"created_at"`
+	Username    string `json:"username"`
+	DisplayName string `json:"display_name,omitempty"` // empty if none
+	Avatar      string `json:"avatar,omitempty"`       // a path for [Client.Image]; empty if none
+	Banner      string `json:"banner,omitempty"`       // a path for [Client.Image]; empty if none
+	// Accent is the color of the profile: "banner" for that of the banner, a color such as
+	// "#ffb454", or empty for the site's own.
+	Accent      string        `json:"accent,omitempty"`
+	BannerColor string        `json:"banner_color,omitempty"` // empty if unknown
+	Country     string        `json:"country,omitempty"`      // an ISO 3166-1 code such as "SE", or "XK"; empty if none
+	Widget      AccountWidget `json:"widget"`
+	IsPrivate   bool          `json:"is_private"`
+	IsAdmin     bool          `json:"is_admin"`       // an owner or a moderator
+	Role        Role          `json:"role,omitempty"` // empty if none
+	CreatedAt   Timestamp     `json:"created_at"`
 }
+
+// Role is what a user may do for the whole site.
+type Role string
+
+// Roles.
+const (
+	RoleOwner     Role = "owner"
+	RoleModerator Role = "moderator"
+)
 
 // AccountChanges are what [Client.UpdateMe] changes. Nil fields stay as they are.
 type AccountChanges struct {
@@ -25,6 +42,14 @@ type AccountChanges struct {
 	// About is the text of the profile, up to 10000 characters; empty removes it. The server keeps
 	// it as typed, Markdown and HTML included.
 	About *string `json:"about,omitempty"`
+	// Accent is "default" for the site's own color, "banner" for that of the banner, or a color
+	// such as "#ffb454". Black and white are refused.
+	Accent *string `json:"accent,omitempty"`
+	// BannerColor is the color of the current banner, as the app worked it out. A new banner starts
+	// without one.
+	BannerColor *string        `json:"banner_color,omitempty"`
+	Country     *string        `json:"country,omitempty"` // an ISO 3166-1 code such as "SE", or "XK"; empty removes it
+	Widget      *WidgetChanges `json:"widget,omitempty"`
 }
 
 // Session is a signed-in user. Its token may do everything the user may.

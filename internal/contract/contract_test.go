@@ -36,10 +36,69 @@ import (
 //go:embed openapi.yaml
 var spec []byte
 
+const notYet = "not in the client yet"
+
 // uncovered lists the operations the client leaves out, with the reason.
 var uncovered = map[string]string{
 	"lastfmRead":         "lastfmCall has the same methods and keeps tokens out of URLs",
 	"submitListensShort": "the same as submitListens, for players that take a whole address",
+	// Playlists, following, connected accounts and the dashboard of owners and moderators.
+	"addToPlaylist":       notYet,
+	"adminDeleteApp":      notYet,
+	"adminDeletePlaylist": notYet,
+	"adminDeleteShout":    notYet,
+	"adminDeleteUser":     notYet,
+	"adminEditItem":       notYet,
+	"adminEditPlaylist":   notYet,
+	"adminEditUser":       notYet,
+	"adminGetItem":        notYet,
+	"adminGetUser":        notYet,
+	"adminListApps":       notYet,
+	"adminListPlaylists":  notYet,
+	"adminListShouts":     notYet,
+	"adminListUsers":      notYet,
+	"adminOverview":       notYet,
+	"adminRemoveAvatar":   notYet,
+	"adminRemoveBanner":   notYet,
+	"adminSignOut":        notYet,
+	"changeConnection":    notYet,
+	"changeSettings":      notYet,
+	"closeInvitation":     notYet,
+	"createPlaylist":      notYet,
+	"deleteConnection":    notYet,
+	"deletePlaylist":      notYet,
+	"finishConnection":    notYet,
+	"follow":              notYet,
+	"followingActivity":   notYet,
+	"getPlaylist":         notYet,
+	"getSite":             notYet,
+	"inviteToPlaylist":    notYet,
+	"joinPlaylist":        notYet,
+	"listAdminLog":        notYet,
+	"listAdmins":          notYet,
+	"listConnections":     notYet,
+	"listFollowers":       notYet,
+	"listFollowing":       notYet,
+	"listMyPlaylists":     notYet,
+	"listPlaylists":       notYet,
+	"listSettings":        notYet,
+	"lookUpItem":          notYet,
+	"makePasswordReset":   notYet,
+	"mergeItem":           notYet,
+	"moveInPlaylist":      notYet,
+	"removeAdmin":         notYet,
+	"removeFromPlaylist":  notYet,
+	"removeItemPicture":   notYet,
+	"removeMember":        notYet,
+	"resetPassword":       notYet,
+	"setAdmin":            notYet,
+	"setItemPicture":      notYet,
+	"splitArtist":         notYet,
+	"startConnection":     notYet,
+	"suspendUser":         notYet,
+	"unfollow":            notYet,
+	"unsuspendUser":       notYet,
+	"updatePlaylist":      notYet,
 }
 
 // unsent lists parameters and body properties the client never sends, with the reason.
@@ -77,6 +136,11 @@ var operations = map[string]func(context.Context, *fmtracker.Client) (any, error
 	"updateMe": func(ctx context.Context, c *fmtracker.Client) (any, error) {
 		return c.UpdateMe(ctx, fmtracker.AccountChanges{
 			IsPrivate: new(false), Username: new("alice2"), DisplayName: new("Alice"), About: new("hi"),
+			Accent: new("banner"), BannerColor: new("#ffb454"), Country: new("SE"),
+			Widget: &fmtracker.WidgetChanges{
+				Color: new("cover"), Visualizer: new(fmtracker.VisualizerWave), Background: new(fmtracker.BackgroundStill),
+				Cover: new(true), Client: new(false), Visibility: new(fmtracker.VisibleToMe),
+			},
 		})
 	},
 	"setAvatar":    func(ctx context.Context, c *fmtracker.Client) (any, error) { return nil, c.SetAvatar(ctx, png) },
@@ -424,7 +488,7 @@ func allowReserved(operation *v3.Operation) {
 
 func TestEveryOperationIsCovered(t *testing.T) {
 	_, endpoints := load(t)
-	if len(endpoints) < 88 {
+	if len(endpoints) < 144 {
 		t.Errorf("found only %d operations in the document", len(endpoints))
 	}
 	for id, endpoint := range endpoints {

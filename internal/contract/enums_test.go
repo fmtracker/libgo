@@ -19,7 +19,13 @@ var enums = []string{
 	names(fmtracker.TokenAPI, fmtracker.TokenLastfm),
 	names(fmtracker.SubmissionAccepted, fmtracker.SubmissionDuplicate, fmtracker.SubmissionTooShort,
 		fmtracker.SubmissionBadArtist, fmtracker.SubmissionBadTrack, fmtracker.SubmissionTooOld, fmtracker.SubmissionTooNew),
-	names(fmtracker.SourceNative, fmtracker.SourceListenBrainz, fmtracker.SourceLastfm, fmtracker.SourceImport),
+	names(fmtracker.SourceNative, fmtracker.SourceListenBrainz, fmtracker.SourceLastfm, fmtracker.SourceImport,
+		fmtracker.SourceConnection),
+	names(fmtracker.RoleOwner, fmtracker.RoleModerator),
+	names(fmtracker.VisualizerBars, fmtracker.VisualizerMirror, fmtracker.VisualizerBlocks, fmtracker.VisualizerDots,
+		fmtracker.VisualizerWave, fmtracker.VisualizerRings, fmtracker.VisualizerNone),
+	names(fmtracker.BackgroundMoving, fmtracker.BackgroundStill, fmtracker.BackgroundNone),
+	names(fmtracker.VisibleToEveryone, fmtracker.VisibleToMe),
 	names(fmtracker.KindArtists, fmtracker.KindAlbums, fmtracker.KindTracks),
 	names(fmtracker.KindAlbums, fmtracker.KindTracks), // of an artist's top list
 	names(fmtracker.ByDay, fmtracker.ByWeek, fmtracker.ByMonth, fmtracker.ByHourOfDay, fmtracker.ByWeekday),
@@ -36,6 +42,14 @@ var enums = []string{
 	names(lastfmReads...),
 	names("overall", "7day", "1month", "3month", "6month", "12month"),
 	names("0", "1"),
+
+	// Only in operations that the client does not have yet; see uncovered.
+	names("spotify"),
+	names("owner", "member", "<nil>"),
+	names("artists", "albums"),
+	names("all", "staff", "suspended"),
+	names("info", "warning"),
+	names("switch", "number", "text", "color", "choice"),
 }
 
 // lastfmReads are the Last.fm methods that also take GET: sign-in, and reads the client leaves out.

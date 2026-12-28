@@ -84,7 +84,8 @@ const (
 	SourceNative       Source = "native"
 	SourceListenBrainz Source = "listenbrainz"
 	SourceLastfm       Source = "lastfm"
-	SourceImport       Source = "import" // from a file, with [Client.StartImport]
+	SourceImport       Source = "import"     // from a file, with [Client.StartImport]
+	SourceConnection   Source = "connection" // read from an account at another service
 )
 
 // ScrobbleTrack is the track of a [Scrobble].

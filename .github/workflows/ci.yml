@@ -44,8 +44,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       # Update internal/contract/openapi.yaml with it.
-      FEMME_COMMIT: d86390ab830c0e6aef9b750bbece42557516bcf1
-      ZIG_VERSION: 0.17.1
+      FEMME_COMMIT: 64cb336e68b02b530ec53380659d2f1b33469a1b
     services:
       postgres:
         image: postgres:17
@@ -63,8 +62,8 @@ jobs:
       - uses: actions/cache@v6
         id: femme
         with:
-          path: femme/zig-out/bin/femme
-          key: femme-${{ env.FEMME_COMMIT }}-zig-${{ env.ZIG_VERSION }}-${{ runner.os }}
+          path: femme/bin/femme
+          key: femme-${{ env.FEMME_COMMIT }}-go-${{ runner.os }}
       - if: steps.femme.outputs.cache-hit != 'true'
         uses: actions/checkout@v7
         with:
@@ -72,13 +71,11 @@ jobs:
           ref: ${{ env.FEMME_COMMIT }}
           path: femme
       - if: steps.femme.outputs.cache-hit != 'true'
-        uses: mlugg/setup-zig@v2
-        with:
-          version: ${{ env.ZIG_VERSION }}
-      - if: steps.femme.outputs.cache-hit != 'true'
         working-directory: femme
-        # The baseline CPU, since another runner may use the cached binary.
-        run: zig build -Doptimize=ReleaseSafe -Dcpu=baseline
+        env:
+          CGO_ENABLED: 0 # as in femme's Dockerfile
+          GOTOOLCHAIN: auto # femme may need a newer Go than the runner has
+        run: go build -trimpath -o bin/femme ./cmd/femme
       - name: Test against femme
         env:
           FEMME_DATABASE_URL: postgresql://femme@127.0.0.1:5432/femme
@@ -86,8 +83,8 @@ jobs:
           FEMME_WEB_URL: https://web.example.com
           FEMME_URL: http://127.0.0.1:5882
         run: |
-          femme/zig-out/bin/femme migrate
-          femme/zig-out/bin/femme serve &
+          femme/bin/femme migrate
+          femme/bin/femme serve &
           curl --retry 30 --retry-delay 1 --retry-connrefused --fail --silent --show-error "$FEMME_URL/healthz"
           go test -race -tags integration .
 

@@ -35,10 +35,35 @@ type Profile struct {
 	Banner      string `json:"banner,omitempty"`       // a path for [Client.Image]; empty if none
 	// About is Markdown and HTML exactly as the user typed it. Sanitize it before showing it as
 	// HTML.
-	About     string    `json:"about,omitempty"`
-	CreatedAt Timestamp `json:"created_at"`
+	About       string              `json:"about,omitempty"`
+	AccentColor string              `json:"accent_color,omitempty"` // such as "#ffb454"; empty for the site's own
+	Country     string              `json:"country,omitempty"`      // an ISO 3166-1 code such as "SE", or "XK"; empty if none
+	Widget      Widget              `json:"widget"`
+	Connections []ProfileConnection `json:"connections"` // only those the user chose to show
+	CreatedAt   Timestamp           `json:"created_at"`
 	Totals
+	Followers int `json:"followers"`
+	Following int `json:"following"`
+	// You is how the client's user and this one follow each other. It is nil without a token, and
+	// on one's own profile.
+	You        *Relation   `json:"you"`
 	NowPlaying *NowPlaying `json:"now_playing"` // nil if nothing is
+	// LastPlayed is the newest play of the history. It is nil without plays, and when the user hides
+	// what is playing.
+	LastPlayed *NowPlaying `json:"last_played"`
+}
+
+// ProfileConnection is an account at another service that a profile shows.
+type ProfileConnection struct {
+	Service string `json:"service"` // such as "spotify"
+	Name    string `json:"name"`
+	URL     string `json:"url,omitempty"` // empty if none
+}
+
+// Relation is how two users follow each other.
+type Relation struct {
+	Follows    bool `json:"follows"`     // the client's user follows the other
+	FollowedBy bool `json:"followed_by"` // the other follows the client's user
 }
 
 // Summary describes a user's plays in a [TimeRange].
