@@ -79,6 +79,7 @@ var uncovered = map[string]string{
 	"listConnections":     notYet,
 	"listFollowers":       notYet,
 	"listFollowing":       notYet,
+	"listItemPictures":    notYet,
 	"listMyPlaylists":     notYet,
 	"listPlaylists":       notYet,
 	"listSettings":        notYet,
@@ -86,6 +87,7 @@ var uncovered = map[string]string{
 	"makePasswordReset":   notYet,
 	"mergeItem":           notYet,
 	"moveInPlaylist":      notYet,
+	"refetchArt":          notYet,
 	"removeAdmin":         notYet,
 	"removeFromPlaylist":  notYet,
 	"removeItemPicture":   notYet,
@@ -96,6 +98,7 @@ var uncovered = map[string]string{
 	"splitArtist":         notYet,
 	"startConnection":     notYet,
 	"suspendUser":         notYet,
+	"takeItemPicture":     notYet,
 	"unfollow":            notYet,
 	"unsuspendUser":       notYet,
 	"updatePlaylist":      notYet,
@@ -260,7 +263,7 @@ var operations = map[string]func(context.Context, *fmtracker.Client) (any, error
 		return c.Activity(ctx, "alice", fmtracker.ByWeekday, within)
 	},
 	"top": func(ctx context.Context, c *fmtracker.Client) (any, error) {
-		items, err := c.Top(ctx, "alice", fmtracker.TopYears, fmtracker.TopOptions{TimeRange: within, Limit: 200, Offset: 1})
+		items, err := c.Top(ctx, "alice", fmtracker.TopTracks, fmtracker.TopOptions{TimeRange: within, Artist: 1, Limit: 200, Offset: 1})
 		return map[string]any{"items": items}, err
 	},
 	"similarity": func(ctx context.Context, c *fmtracker.Client) (any, error) { return c.Similarity(ctx, "bob") },
@@ -304,6 +307,10 @@ var operations = map[string]func(context.Context, *fmtracker.Client) (any, error
 	},
 	"artistArt": func(ctx context.Context, c *fmtracker.Client) (any, error) {
 		_, err := c.ArtistArt(ctx, 1, fmtracker.ArtSmall)
+		return nil, err
+	},
+	"trackArt": func(ctx context.Context, c *fmtracker.Client) (any, error) {
+		_, err := c.TrackArt(ctx, 1, fmtracker.ArtMedium)
 		return nil, err
 	},
 	"coverArt": func(ctx context.Context, c *fmtracker.Client) (any, error) {

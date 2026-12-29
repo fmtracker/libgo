@@ -163,8 +163,9 @@ type TopItem struct {
 // TopOptions selects part of a top list. The zero value is the first 50 of all time.
 type TopOptions struct {
 	TimeRange
-	Limit  int // 1 to 200; 0 means the server's default of 50
-	Offset int // how many to skip
+	Artist int64 // ID of the artist whose tracks to rank, only for [TopTracks]; 0 means all
+	Limit  int   // 1 to 200; 0 means the server's default of 50
+	Offset int   // how many to skip
 }
 
 // Similarity compares the taste of two users.
@@ -197,6 +198,7 @@ func (c *Client) Activity(ctx context.Context, username string, by BucketKind, w
 // Top returns what a user played most.
 func (c *Client) Top(ctx context.Context, username string, kind TopKind, opts TopOptions) ([]TopItem, error) {
 	query := opts.query()
+	setID(query, "artist", opts.Artist)
 	setInt(query, "limit", opts.Limit)
 	setInt(query, "offset", opts.Offset)
 	top, err := call[struct {

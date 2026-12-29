@@ -44,7 +44,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       # Update internal/contract/openapi.yaml with it.
-      FEMME_COMMIT: 64cb336e68b02b530ec53380659d2f1b33469a1b
+      FEMME_COMMIT: 59c13d1d2bcc33f1b5930a969fa91a855ea8b7f6
     services:
       postgres:
         image: postgres:17

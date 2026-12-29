@@ -31,6 +31,12 @@ func TestArt(t *testing.T) {
 		t.Errorf("requested %s", uri)
 	}
 
+	cover, err = client.TrackArt(t.Context(), 2, fmtracker.ArtSmall)
+	equal(t, cover, &fmtracker.Art{ContentType: "image/jpeg", Data: []byte("\xff\xd8\xff")}, err)
+	if uri != "/v1/art/tracks/2?size=small" {
+		t.Errorf("requested %s", uri)
+	}
+
 	portrait, err := client.ArtistArt(t.Context(), 1, "")
 	equal(t, portrait, &fmtracker.Art{ContentType: "image/svg+xml", Data: []byte("<svg/>")}, err)
 	if !portrait.IsPlaceholder() {

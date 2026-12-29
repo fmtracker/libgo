@@ -214,6 +214,14 @@ func TestFemmeScrobbles(t *testing.T) {
 		t.Errorf("Top = %+v", top)
 	}
 
+	top, err = client.Top(ctx, username, fmtracker.TopTracks, fmtracker.TopOptions{Artist: last.Artist.ID})
+	ok(t, err)
+	if len(top) != 2 {
+		t.Errorf("Top of the artist = %+v", top)
+	}
+	_, err = client.Top(ctx, username, fmtracker.TopAlbums, fmtracker.TopOptions{Artist: last.Artist.ID})
+	fails(t, err, fmtracker.ErrInvalidRequest)
+
 	ok(t, client.DeleteScrobble(ctx, last.ID))
 	fails(t, client.DeleteScrobble(ctx, last.ID), fmtracker.ErrNotFound)
 
@@ -234,8 +242,10 @@ func TestFemmeScrobbles(t *testing.T) {
 	ok(t, err)
 	portrait, err := client.ArtistArt(ctx, last.Artist.ID, "")
 	ok(t, err)
-	if !cover.IsPlaceholder() || !portrait.IsPlaceholder() || len(cover.Data) == 0 {
-		t.Errorf("made up music has art: %s and %s", cover.ContentType, portrait.ContentType)
+	trackCover, err := client.TrackArt(ctx, last.Track.ID, fmtracker.ArtSmall)
+	ok(t, err)
+	if !cover.IsPlaceholder() || !portrait.IsPlaceholder() || !trackCover.IsPlaceholder() || len(cover.Data) == 0 {
+		t.Errorf("made up music has art: %s, %s and %s", cover.ContentType, portrait.ContentType, trackCover.ContentType)
 	}
 }
 
@@ -486,7 +496,8 @@ func TestFemmeRateLimits(t *testing.T) {
 		}
 	}
 	var limited *fmtracker.Error
-	if !errors.As(err, &limited) || !errors.Is(err, fmtracker.ErrRateLimited) || limited.RetryAfter != time.Minute {
+	// RetryAfter is what is left of the minute that the first read started.
+	if !errors.As(err, &limited) || !errors.Is(err, fmtracker.ErrRateLimited) || limited.RetryAfter <= 0 || limited.RetryAfter > time.Minute {
 		t.Errorf("err = %#v", err)
 	}
 	_, err = anonymous.WithToken("").Artist(ctx, -1)

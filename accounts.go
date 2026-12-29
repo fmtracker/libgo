@@ -120,8 +120,8 @@ func (c *Client) SetPrivate(ctx context.Context, private bool) (*User, error) {
 	return c.UpdateMe(ctx, AccountChanges{IsPrivate: &private})
 }
 
-// SetAvatar sets the user's picture: a JPEG, PNG or WebP image of at most 1 MB. 60 new pictures an
-// hour are allowed. It needs a session token.
+// SetAvatar sets the user's picture: a JPEG, PNG, WebP or GIF image of at most 2 MB, which can be
+// animated. 60 new pictures an hour are allowed. It needs a session token.
 func (c *Client) SetAvatar(ctx context.Context, image []byte) error {
 	return c.sendImage(ctx, "/v1/me/avatar", image)
 }

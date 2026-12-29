@@ -82,13 +82,13 @@ func TestBucketKeyJSON(t *testing.T) {
 func TestTop(t *testing.T) {
 	client, last := serve(t, http.StatusOK, `{"items":[{"id":2,"name":"Roads","artist":"Portishead",`+totalsJSON+`},{"name":"GB",`+totalsJSON+`}]}`)
 	got, err := client.Top(t.Context(), "alice", fmtracker.TopTracks, fmtracker.TopOptions{
-		TimeRange: fmtracker.TimeRange{To: time.Unix(200, 0)}, Limit: 10, Offset: 20,
+		TimeRange: fmtracker.TimeRange{To: time.Unix(200, 0)}, Artist: 1, Limit: 10, Offset: 20,
 	})
 	equal(t, got, []fmtracker.TopItem{
 		{ID: 2, Name: "Roads", Artist: "Portishead", Totals: totals},
 		{Name: "GB", Totals: totals},
 	}, err)
-	last.check(t, http.MethodGet, "/v1/users/alice/top/tracks?limit=10&offset=20&to=200", "")
+	last.check(t, http.MethodGet, "/v1/users/alice/top/tracks?artist=1&limit=10&offset=20&to=200", "")
 }
 
 func TestSimilarityTellsNothingFromZero(t *testing.T) {

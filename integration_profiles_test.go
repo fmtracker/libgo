@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"crypto/rand"
 	"image"
+	"image/color"
+	"image/gif"
 	"image/png"
 	"net/url"
 	"strings"
@@ -63,6 +65,17 @@ func TestFemmeProfiles(t *testing.T) {
 	ok(t, err)
 	if avatar.ContentType != "image/png" || len(avatar.Data) == 0 {
 		t.Errorf("the avatar is %s, %d bytes", avatar.ContentType, len(avatar.Data))
+	}
+	var animated bytes.Buffer
+	frame := image.NewPaletted(image.Rect(0, 0, 8, 8), color.Palette{color.Black, color.White})
+	ok(t, gif.EncodeAll(&animated, &gif.GIF{Image: []*image.Paletted{frame, frame}, Delay: []int{10, 10}}))
+	ok(t, alice.SetAvatar(ctx, animated.Bytes()))
+	user, err = alice.Me(ctx)
+	ok(t, err)
+	avatar, err = connect(t).Image(ctx, user.Avatar)
+	ok(t, err)
+	if avatar.ContentType != "image/gif" {
+		t.Errorf("the animated avatar is %s", avatar.ContentType)
 	}
 	fails(t, alice.SetAvatar(ctx, []byte("not an image")), fmtracker.ErrInvalidRequest)
 	ok(t, alice.RemoveAvatar(ctx))

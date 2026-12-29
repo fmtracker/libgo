@@ -226,7 +226,7 @@ paths:
     put:
       operationId: setAvatar
       summary: Set your avatar
-      description: "Needs a session token. The body is a JPEG, PNG or WebP image of at most 1 MB. 60 pictures an hour can be new."
+      description: "Needs a session token. The body is a JPEG, PNG, WebP or GIF image of at most 2 MB, which can be animated. 60 pictures an hour can be new."
       security:
         - bearer: []
       requestBody:
@@ -235,6 +235,7 @@ paths:
           image/jpeg: {}
           image/png: {}
           image/webp: {}
+          image/gif: {}
       responses:
         "204":
           description: Done
@@ -263,7 +264,7 @@ paths:
     put:
       operationId: setBanner
       summary: Set your banner
-      description: "Needs a session token. The body is a JPEG, PNG or WebP image of at most 1 MB. 60 pictures an hour can be new."
+      description: "Needs a session token. The body is a JPEG, PNG, WebP or GIF image of at most 2 MB, which can be animated. 60 pictures an hour can be new."
       security:
         - bearer: []
       requestBody:
@@ -272,6 +273,7 @@ paths:
           image/jpeg: {}
           image/png: {}
           image/webp: {}
+          image/gif: {}
       responses:
         "204":
           description: Done
@@ -1128,6 +1130,12 @@ paths:
           schema:
             type: string
             enum: ["artists", "albums", "tracks", "genres", "countries", "years"]
+        - name: artist
+          in: query
+          required: false
+          schema:
+            type: integer
+          description: "Only tracks of this artist, by id. For tracks only."
         - name: limit
           in: query
           required: false
@@ -2538,7 +2546,7 @@ paths:
     get:
       operationId: adminGetItem
       summary: "An artist, album or track with what admins can change"
-      description: "Needs a session token of an owner. An artist has `name`, `country`, `genres` and `state`; an album `title`, `artist` and `release_year`; a track also `duration_ms`, `genres` and `state`. `fixed` means that lookups leave it alone. `has_picture` is about one that an admin set."
+      description: "Needs a session token of an owner. An artist has `name`, `country`, `genres` and `state`; an album `title`, `artist` and `release_year`; a track also `duration_ms`, `genres` and `state`. `fixed` means that lookups leave it alone. `has_picture` is about one that an admin set. A track has no picture of its own: `albums` are the up to 10 it was played from, most played first."
       security:
         - bearer: []
       parameters:
@@ -2595,6 +2603,16 @@ paths:
                     type: integer
                   has_picture:
                     type: boolean
+                  albums:
+                    type: array
+                    items:
+                      type: object
+                      required: ["id", "title"]
+                      properties:
+                        id:
+                          type: integer
+                        title:
+                          type: string
                   other_names:
                     type: array
                     items:
@@ -2816,6 +2834,110 @@ paths:
           required: true
           schema:
             type: integer
+      responses:
+        "204":
+          description: Done
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+  "/v1/admin/{kind}/{id}/picture/sources":
+    get:
+      operationId: listItemPictures
+      summary: "Ask the art sources again for the picture of an artist or album"
+      description: "Needs a session token of an owner. Shows what each source has now, which can take 8 seconds, and changes nothing."
+      security:
+        - bearer: []
+      parameters:
+        - name: kind
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: ["artists", "albums"]
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["items"]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: ["source", "type", "image"]
+                      properties:
+                        source:
+                          type: string
+                          description: "spotify, deezer, tidal, itunes or coverartarchive"
+                        type:
+                          type: string
+                          description: "Such as image/jpeg"
+                        image:
+                          type: string
+                          contentEncoding: base64
+        "304":
+          "$ref": "#/components/responses/NotModified"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+    post:
+      operationId: takeItemPicture
+      summary: "Set the picture that an art source has"
+      description: "Needs a session token of an owner. It stays until it is replaced or removed, as one that was sent."
+      security:
+        - bearer: []
+      parameters:
+        - name: kind
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: ["artists", "albums"]
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: ["source"]
+              properties:
+                source:
+                  type: string
+      responses:
+        "204":
+          description: Done
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  /v1/admin/art/refetch:
+    post:
+      operationId: refetchArt
+      summary: "Ask the art sources again for all covers and pictures"
+      description: "Needs a session token of an owner. Each is asked for when it is next shown. Those that an admin set stay."
+      security:
+        - bearer: []
       responses:
         "204":
           description: Done
@@ -3867,6 +3989,25 @@ paths:
     get:
       operationId: artistArt
       summary: "Artist image, or a placeholder"
+      parameters:
+        - "$ref": "#/components/parameters/Id"
+        - "$ref": "#/components/parameters/Size"
+      responses:
+        "200":
+          description: Success
+          content:
+            image/jpeg: {}
+            image/png: {}
+            image/webp: {}
+            "image/svg+xml": {}
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+  "/v1/art/tracks/{id}":
+    get:
+      operationId: trackArt
+      summary: "Cover of the album a track was played from most, or else the image of its artist"
       parameters:
         - "$ref": "#/components/parameters/Id"
         - "$ref": "#/components/parameters/Size"

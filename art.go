@@ -21,7 +21,7 @@ const (
 
 // Art is an image.
 type Art struct {
-	ContentType string // image/jpeg, image/png, image/webp or, for a placeholder, image/svg+xml
+	ContentType string // image/jpeg, image/png, image/webp, image/gif or, for a placeholder, image/svg+xml
 	Data        []byte
 }
 
@@ -37,6 +37,12 @@ func (c *Client) AlbumArt(ctx context.Context, albumID int64, size ArtSize) (*Ar
 // ArtistArt returns an image of an artist.
 func (c *Client) ArtistArt(ctx context.Context, artistID int64, size ArtSize) (*Art, error) {
 	return c.art(ctx, idPath("/v1/art/artists/", artistID), size)
+}
+
+// TrackArt returns the cover of the album a track was played from most, or else the image of its
+// artist.
+func (c *Client) TrackArt(ctx context.Context, trackID int64, size ArtSize) (*Art, error) {
+	return c.art(ctx, idPath("/v1/art/tracks/", trackID), size)
 }
 
 // Image returns an image that users supplied, at the path a field such as [Scrobble.Cover] or
